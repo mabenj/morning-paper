@@ -204,3 +204,21 @@ test("a tap on today's paper comes back to the item on today's page", async () =
 
   expect((await post(app, await firstVoteForm(app), { vote: "up" }, OWNER)).location).toBe("/#item-1");
 });
+
+test("a post whose body isn't a form is refused as a bad request and records nothing", async () => {
+  const { app } = await madePaper();
+  const [vote] = paths((await page(app, "/", OWNER)).html, /\/vote$/);
+  const [note] = paths((await page(app, "/", OWNER)).html, /\/note$/);
+
+  for (const path of [vote!, note!, "/profile", "/claude-login/code"]) {
+    const response = await app.fetch(
+      new Request(`http://paper.test${path}`, {
+        method: "POST",
+        headers: { "remote-user": OWNER, "content-type": "application/json" },
+        body: JSON.stringify({ vote: "up" }),
+      }),
+    );
+    expect({ path, status: response.status }).toEqual({ path, status: 400 });
+  }
+  expect(app.feedback()).toEqual([]);
+});

@@ -142,6 +142,9 @@ const done = (request: Request, back: string) =>
     ? new Response(null, { status: 303, headers: { location: back } })
     : new Response(null, { status: 204 });
 
+/** A post's form fields; null when its body isn't a form. */
+const formOf = (request: Request) => request.formData().catch(() => null);
+
 /** The paper's date: the local calendar day of `now`. */
 const dayOf = (now: Date) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
@@ -387,11 +390,16 @@ export function createApp(deps: AppDeps) {
         // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
         const origin = request.headers.get("origin");
         if (origin !== null && URL.parse(origin)?.host !== url.host) return new Response("Cross-site post refused.", { status: 403 });
+        const notAForm = new Response("Expected a form post.", { status: 400 });
 
         if (pathname === "/claude-login/start" || pathname === "/claude-login/code") {
           if (!isOwner) return ownerOnly;
           if (pathname === "/claude-login/start") await login.start();
-          else await login.submit(String((await request.formData()).get("code") ?? ""));
+          else {
+            const form = await formOf(request);
+            if (!form) return notAForm;
+            await login.submit(String(form.get("code") ?? ""));
+          }
           return new Response(null, { status: 303, headers: { location: "/claude-login" } });
         }
 
@@ -401,7 +409,9 @@ export function createApp(deps: AppDeps) {
           const paper = storedPaper(paperId);
           if (!paper || !storedItem(paperId, position)) return notFound;
           if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
-          const value = (await request.formData()).get("vote");
+          const form = await formOf(request);
+          if (!form) return notAForm;
+          const value = form.get("vote");
           if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
           record(value, paperId, position, user!);
           return done(request, `${pageOf(paper.date)}#item-${position + 1}`);
@@ -409,7 +419,8 @@ export function createApp(deps: AppDeps) {
 
         if (pathname === "/profile") {
           if (!isOwner) return new Response("Only the owner can change the Interest profile.", { status: 403 });
-          const form = await request.formData();
+          const form = await formOf(request);
+          if (!form) return notAForm;
           const text = String(form.get("profile") ?? "").replace(/\r\n/g, "\n");
           if (!text.trim()) return new Response("The profile can't be empty.", { status: 400 });
           const reason = String(form.get("reason") ?? "").trim() || null;
@@ -423,7 +434,9 @@ export function createApp(deps: AppDeps) {
           const paper = storedPaper(paperId);
           if (!paper) return notFound;
           if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
-          const text = String((await request.formData()).get("note") ?? "").trim();
+          const form = await formOf(request);
+          if (!form) return notAForm;
+          const text = String(form.get("note") ?? "").trim();
           if (text) record("note", paperId, null, user!, text);
           return done(request, `${pageOf(paper.date)}#note`);
         }
