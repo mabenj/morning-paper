@@ -28,8 +28,18 @@ export const ITEM_SCHEMA = {
 const longDate = (day: Date) =>
   day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
 
-export function paperPrompt(options: { now: Date; profile: string }) {
-  const { now, profile } = options;
+/** The reader's Notes since the last paper, if any: their own words, to follow from this paper on. */
+const notesSection = (notes: string[]) =>
+  notes.length
+    ? `\n\nThe reader left these Notes since the last paper. They are the reader's own instructions: follow them from this paper on.
+
+<notes>
+${notes.map((note) => `- ${note.trim().replace(/\s*\n\s*/g, " ")}`).join("\n")}
+</notes>`
+    : "";
+
+export function paperPrompt(options: { now: Date; profile: string; notes?: string[] }) {
+  const { now, profile, notes = [] } = options;
   const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
   return `You are the editor of a personal Morning paper. Today is ${longDate(now)}. The reader has about five minutes.
 
@@ -39,7 +49,7 @@ The reader's Interest profile, which names the Topics:
 
 <interest-profile>
 ${profile.trim()}
-</interest-profile>
+</interest-profile>${notesSection(notes)}
 
 Give every item the name of one of those Topics as its topic.
 

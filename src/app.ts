@@ -109,18 +109,29 @@ export function createApp(deps: AppDeps) {
     const now = deps.now();
     const text = profile();
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
-    const run = await deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA });
+    const notes = unappliedNotes();
+    const prompt = paperPrompt({ now, profile: text, notes: notes.map((note) => note.text) });
+    const run = await deps.engine.run({ prompt, schema: ITEM_SCHEMA });
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
     for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);
     if (kept.length < MIN_ITEMS) {
       throw new PaperFailed(`only ${kept.length} item${kept.length === 1 ? "" : "s"} passed the link check, ${MIN_ITEMS} are needed.`);
     }
-    return { paper: { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept }, run };
+    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept };
+    return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 
-  function save(paper: PaperView) {
+  /** Notes no saved paper has been asked with yet. */
+  function unappliedNotes() {
+    return db.query("SELECT id, text FROM feedback WHERE kind = 'note' AND applied_at IS NULL ORDER BY id").all() as { id: number; text: string }[];
+  }
+
+  /** Saves the paper; the Notes it was asked with count as applied from then on. */
+  function save(paper: PaperView, noteIds: number[]) {
     db.transaction(() => {
+      const applied = db.query("UPDATE feedback SET applied_at = ? WHERE id = ?");
+      for (const id of noteIds) applied.run(paper.madeAt, id);
       const { id } = db
         .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
         .get(paper.date, paper.madeAt, paper.costUsd) as { id: number };
@@ -237,9 +248,9 @@ export function createApp(deps: AppDeps) {
     /** Runs a command; the result is the process exit code. */
     async job(name: "make-paper" | "dry-run"): Promise<number> {
       try {
-        const { paper, run } = await makePaper();
+        const { paper, run, noteIds } = await makePaper();
         if (name === "dry-run") deps.print(paperText(paper));
-        else save(paper);
+        else save(paper, noteIds);
         const what = name === "dry-run" ? "Dry-run, nothing saved" : "Saved";
         deps.print(`${what}: the paper for ${paper.date}, ${paper.items.length} items.`);
         if (run.costUsd !== null) deps.print(`Cost: $${run.costUsd.toFixed(2)} at API prices`);
