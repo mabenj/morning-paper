@@ -1,6 +1,6 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
-import { paperText, renderArchive, renderPaper, type PaperView } from "./page";
+import { paperText, renderArchive, renderPaper, renderProfile, type PaperView } from "./page";
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, type RecentStory } from "./prompt";
 
@@ -91,7 +91,14 @@ function migrate(db: Database) {
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'open', 'note')),
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER, text TEXT,
     who TEXT NOT NULL, at TEXT NOT NULL, applied_at TEXT)`);
+  // Every change to the Interest profile, with the profile as it was after it.
+  db.run(`CREATE TABLE IF NOT EXISTS profile_log (
+    id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('seed', 'owner', 'revision')),
+    who TEXT, reason TEXT, text TEXT NOT NULL)`);
 }
+
+/** One change in the profile log: the seed import, an owner edit or a weekly revision. */
+export type ProfileChange = { at: string; kind: "seed" | "owner" | "revision"; who: string | null; reason: string | null; text: string };
 
 /** After a form post: a page load gets sent back to the page, the page's own script just gets an answer. */
 const done = (request: Request, back: string) =>
@@ -106,8 +113,22 @@ const dayOf = (now: Date) =>
 export function createApp(deps: AppDeps) {
   const { db } = deps;
   migrate(db);
-  if (deps.seedProfile?.trim() && !profile()) {
-    db.query("INSERT INTO profile (id, text, updated_at) VALUES (1, ?, ?)").run(deps.seedProfile, deps.now().toISOString());
+  if (deps.seedProfile?.trim() && !profile()) setProfile({ kind: "seed", who: null, reason: null, text: deps.seedProfile });
+
+  /** Replaces the Interest profile and logs the change. */
+  function setProfile(change: Omit<ProfileChange, "at">) {
+    const at = deps.now().toISOString();
+    db.transaction(() => {
+      db.query("INSERT INTO profile (id, text, updated_at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at")
+        .run(change.text, at);
+      db.query("INSERT INTO profile_log (at, kind, who, reason, text) VALUES (?, ?, ?, ?, ?)")
+        .run(at, change.kind, change.who, change.reason, change.text);
+    })();
+  }
+
+  /** The profile log, newest first. */
+  function profileLog() {
+    return db.query("SELECT at, kind, who, reason, text FROM profile_log ORDER BY id DESC").all() as ProfileChange[];
   }
 
   function profile() {
@@ -259,6 +280,16 @@ export function createApp(deps: AppDeps) {
           return done(request, `${pageOf(paper.date)}#item-${position + 1}`);
         }
 
+        if (pathname === "/profile") {
+          if (!isOwner) return new Response("Only the owner can change the Interest profile.", { status: 403 });
+          const form = await request.formData();
+          const text = String(form.get("profile") ?? "").replace(/\r\n/g, "\n");
+          if (!text.trim()) return new Response("The profile can't be empty.", { status: 400 });
+          const reason = String(form.get("reason") ?? "").trim() || null;
+          if (text !== profile() || reason) setProfile({ kind: "owner", who: user, reason, text });
+          return done(request, "/profile");
+        }
+
         const note = pathname.match(/^\/papers\/(\d+)\/note$/);
         if (note) {
           const paperId = Number(note[1]);
@@ -288,6 +319,10 @@ export function createApp(deps: AppDeps) {
         const latest = db.query("SELECT MAX(date) AS date FROM papers WHERE date < ?").get(today) as { date: string | null };
         const paper = paperOn(today);
         return html(renderPaper(paper, latest.date, ownerView(paper)));
+      }
+      if (pathname === "/profile") {
+        if (!isOwner) return new Response("Only the owner sees the Interest profile.", { status: 403 });
+        return html(renderProfile(profile(), profileLog()));
       }
       if (pathname === "/archive") {
         const papers = db.query("SELECT DISTINCT date FROM papers ORDER BY date DESC").all() as { date: string }[];

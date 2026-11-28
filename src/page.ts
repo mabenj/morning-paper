@@ -1,5 +1,5 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
-import type { PaperItem, Vote } from "./app";
+import type { PaperItem, ProfileChange, Vote } from "./app";
 
 export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; items: PaperItem[] };
 /** What the owner sees on top of the paper. Null for every other reader. */
@@ -41,6 +41,17 @@ nav a, main > p a { color: var(--link); }
   background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
 .note button { margin-top: 0.5rem; min-height: 2.75rem; padding: 0 1.25rem; font: 1rem system-ui, sans-serif; cursor: pointer; }
 .note li { margin: 0.25rem 0; }
+.profile-text { white-space: pre-wrap; }
+.profile textarea { width: 100%; min-height: 18rem; padding: 0.5rem; font: 0.9rem/1.45 ui-monospace, monospace; color: inherit;
+  background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
+.profile input { width: 100%; margin-top: 0.5rem; min-height: 2.75rem; padding: 0 0.5rem; font: inherit; color: inherit;
+  background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
+.profile button { margin-top: 0.5rem; min-height: 2.75rem; padding: 0 1.25rem; font: 1rem system-ui, sans-serif; cursor: pointer; }
+.log { padding: 0; list-style: none; }
+.log li { padding: 0.7rem 0; border-bottom: 1px solid var(--rule); }
+.log .when { margin: 0; color: var(--muted); font: 0.8rem/1.3 system-ui, sans-serif; }
+.log p { margin: 0.2rem 0; }
+.log pre { white-space: pre-wrap; font: 0.85rem/1.4 ui-monospace, monospace; }
 `;
 
 /** "2026-03-13/2" → the earlier paper's date and the item's anchor on it. */
@@ -145,8 +156,34 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
   }
   return page(`<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
 ${sections(paper.items, { paperId: paper.id, owner })}
-${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT : ""}
+${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
 <footer><p>${esc(cost(paper.costUsd))}</p></footer>`);
+}
+
+const PROFILE_LINK = `\n<p><a href="/profile">Your Interest profile and how it changed</a></p>`;
+
+const when = (at: string) => {
+  const d = new Date(at);
+  const day = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
+  return `${day}, ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+};
+
+const changeBy = (change: ProfileChange) =>
+  change.kind === "seed" ? "Imported from the seed profile" : change.kind === "owner" ? `Edited by ${change.who}` : "Weekly revision";
+
+/** The owner's profile page: the Interest profile as text, a form to edit it, and every change to it. */
+export function renderProfile(profile: string | null, log: ProfileChange[]) {
+  const entries = log.map(
+    (c) => `<li><p class="when">${esc(when(c.at))} · ${esc(changeBy(c))}</p>${c.reason ? `<p>${esc(c.reason)}</p>` : ""}
+<details><summary>The profile after this change</summary><pre>${esc(c.text.trim())}</pre></details></li>`,
+  );
+  return page(`<header><h1>Interest profile</h1><p>What the paper thinks you care about. Claude reads it every morning, and revises it each Sunday night from your Feedback.</p></header>
+<section class="profile">${profile ? `<div class="profile-text">${esc(profile.trim())}</div>` : "<p>No profile yet.</p>"}
+<h2>Edit</h2>
+<form method="post" action="/profile"><textarea name="profile" aria-label="Interest profile">${esc(profile ?? "")}</textarea>
+<input name="reason" aria-label="What changed" placeholder="What changed (optional)">
+<button>Save profile</button></form></section>
+<section><h2>Log</h2>${entries.length ? `<ol class="log">${entries.join("\n")}</ol>` : "<p>No changes yet.</p>"}</section>`);
 }
 
 /** The archive: every paper by date, newest first. */
