@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApp, type Engine, type EngineRequest, type EngineRun, type Feeds } from "../src/app";
+import { createApp, type Engine, type EngineRequest, type EngineRun, type Feeds, type Item } from "../src/app";
 import type { StartLogin } from "../src/login";
 import { readStream } from "../src/claude";
 
@@ -34,7 +34,7 @@ export function recordedRun(change: (run: EngineRun) => void = () => {}): Engine
 /** The recorded run with more transcript lines after it, each event as Claude Code would print it. */
 export const recordedRunWith = (...events: unknown[]) => readStream([RECORDED, ...events.map((e) => JSON.stringify(e))].join("\n"));
 
-export type Item = { headline: string; source: string; url: string; topic: string; mustKnow: boolean; summary: string; whyItMatters: string };
+export type { Item };
 export const itemsOf = (run: EngineRun) => (run.output as { items: Item[] }).items;
 
 export function fakeEngine(run: EngineRun | (() => EngineRun) = recordedRun()) {
