@@ -1,7 +1,10 @@
-// The link check: an item reaches the paper only with a URL the run actually found or fetched.
+// The item check: an item reaches the paper only with a URL the run actually found or fetched, and at most three are Must-know.
 import type { EngineRun, Item } from "./app";
 
 const FIELDS = ["headline", "source", "url", "topic", "summary", "whyItMatters"] as const;
+
+/** The paper opens with at most this many Must-know items; any after them go under their Topic. */
+const MAX_MUST_KNOW = 3;
 
 const normal = (url: string) => {
   try {
@@ -32,6 +35,7 @@ function seen(run: EngineRun) {
 
 export type Dropped = { item: Partial<Item>; reason: string };
 
+/** Keeps the items in the item shape whose link the run saw, and no more than three of them as Must-know. */
 export function checkItems(run: EngineRun): { kept: Item[]; dropped: Dropped[] } {
   const items = (run.output as { items?: unknown } | null)?.items;
   const urls = seen(run);
@@ -44,7 +48,8 @@ export function checkItems(run: EngineRun): { kept: Item[]; dropped: Dropped[] }
     } else if (!normal(item.url) || !urls.has(normal(item.url)!)) {
       dropped.push({ item, reason: "not found or fetched in this run" });
     } else {
-      kept.push(item);
+      const mustKnow = item.mustKnow && kept.filter((k) => k.mustKnow).length < MAX_MUST_KNOW;
+      kept.push({ ...item, mustKnow });
     }
   }
   return { kept, dropped };

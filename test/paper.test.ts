@@ -77,3 +77,34 @@ test("a paper made yesterday is not today's paper", async () => {
 
   expect(plain((await page(app)).html)).toContain("No paper today");
 });
+
+/** The headlines under each section header of today's page, in order. */
+async function sectionsOf(app: ReturnType<typeof build>["app"]) {
+  const { html } = await page(app);
+  return [...html.matchAll(/<section><h2>([^<]+)<\/h2>([\s\S]*?)<\/section>/g)].map(([, header, body]) => [
+    header,
+    [...body!.matchAll(/<h3><a [^>]+>([^<]+)<\/a>/g)].map(([, headline]) => headline!.slice(0, 20)),
+  ]);
+}
+
+test("more than three Must-know items: the first three open the paper, the rest go under their Topics", async () => {
+  const { engine } = fakeEngine(recordedRun((run) => itemsOf(run).slice(2, 5).forEach((item) => (item.mustKnow = true))));
+  const { app } = build({ engine });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(await sectionsOf(app)).toEqual([
+    ["Must-know", ["Examplia&#39;s parli", "Ceasefire talks resu", "Lakeside opens its n"]],
+    ["Cycling", ["Rider breaks away on"]],
+    ["Space", ["Probe returns its fi"]],
+    ["Open source", ["Popular build tool s", "Critical flaw in a w"]],
+    ["Lakeside", ["Lakeside council app"]],
+  ]);
+});
+
+test("a paper with fewer than two Must-know items is still made", async () => {
+  const { engine } = fakeEngine(recordedRun((run) => itemsOf(run).forEach((item) => (item.mustKnow = false))));
+  const { app } = build({ engine });
+
+  expect(await app.job("make-paper")).toBe(0);
+  expect((await sectionsOf(app)).map(([header]) => header)).not.toContain("Must-know");
+});
