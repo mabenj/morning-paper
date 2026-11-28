@@ -1,0 +1,27 @@
+# Morning paper
+
+The words this app uses for what it does. Code, tests and docs use these terms with these meanings.
+
+**Paper** (Morning paper): one day's short news paper of about ten Items, made once in the morning and read on a phone. A day without one shows "No paper today".
+
+**Interest profile**: plain text saying what the reader cares about, in their own words, and naming the Topics. Claude reads it every morning. A fresh install imports it once from a seed file; after that the app's copy is the one that counts.
+
+**Topic**: a subject area named in the Interest profile, such as "Cycling" or "Open source". Every Item belongs to one, and the paper groups Items under small Topic headers.
+
+**Must-know**: the 2–3 biggest stories in the reader's country and the world that day, picked on breadth of coverage whatever the Interest profile says. They open the paper, and learning never changes how they are chosen.
+
+**Item**: one story in a Paper: headline, source name, a 2–3 sentence summary, one line on why it matters, and the link to the article. Its link must be one the run actually found or fetched, or the Item is dropped.
+
+**Hot**: widely discussed by practitioners in the last day: covered by several independent outlets, or high on Hacker News, lobste.rs and the relevant subreddits, rather than a press release.
+
+**Update**: an Item that continues a story from an earlier Paper, there only because the story moved on.
+
+**Feedback**: what the reader tells the paper: 👍 or 👎 on an Item, the links they open, and Notes. Only the owner's Feedback counts.
+
+**Note**: free text the owner leaves on a Paper to steer the next ones ("more local news, less funding rounds").
+
+**Engine**: what the app asks to make a Paper. The default runs Claude Code headless (`claude -p`) with web search and web fetch as its only tools.
+
+**Run**: one Engine call that makes a Paper. A Run that fails, or that has too few Items left after the link check, makes no Paper.
+
+**Dry-run**: a real Run whose Paper is printed and not saved.
