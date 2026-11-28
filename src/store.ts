@@ -49,6 +49,8 @@ function migrate(db: Database) {
     db.run("ALTER TABLE items ADD COLUMN update_of TEXT");
     db.run("ALTER TABLE items ADD COLUMN update_headline TEXT");
   }
+  // Added later still: the language Claude wrote the item in. The papers before it were all in English.
+  if (!columns.includes("language")) db.run("ALTER TABLE items ADD COLUMN language TEXT NOT NULL DEFAULT 'en'");
   db.run(`CREATE TABLE IF NOT EXISTS feedback (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'open', 'note')),
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER, text TEXT,
@@ -73,7 +75,7 @@ export function createStore(db: Database, now: () => Date) {
     if (!paper) return null;
     const items = db
       .query(
-        `SELECT headline, source, url, topic, must_know AS mustKnow, summary, why AS whyItMatters,
+        `SELECT headline, source, url, topic, must_know AS mustKnow, summary, why AS whyItMatters, language,
            update_of AS updateOf, update_headline AS updateHeadline
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
@@ -149,13 +151,13 @@ export function createStore(db: Database, now: () => Date) {
           .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
           .get(paper.date, paper.madeAt, paper.costUsd) as { id: number };
         const insert = db.query(
-          `INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why, update_of, update_headline)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why, language, update_of, update_headline)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         );
         paper.items.forEach((item, i) =>
           insert.run(
             id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters,
-            item.update?.id ?? null, item.update?.headline ?? null,
+            item.language, item.update?.id ?? null, item.update?.headline ?? null,
           ),
         );
         if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify(paper.lines));

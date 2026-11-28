@@ -42,6 +42,8 @@ export type Item = {
   mustKnow: boolean;
   summary: string;
   whyItMatters: string;
+  /** The language the headline, summary and whyItMatters are written in, as a code such as "en" or "fi". */
+  language: string;
   /** Claude's answer only: the id of the earlier item this is an Update of. */
   updateOf?: string | null;
 };

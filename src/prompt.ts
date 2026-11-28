@@ -12,15 +12,16 @@ export const ITEM_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["headline", "source", "url", "topic", "mustKnow", "summary", "whyItMatters", "updateOf"],
+        required: ["headline", "source", "url", "topic", "mustKnow", "summary", "whyItMatters", "language", "updateOf"],
         properties: {
           headline: { type: "string" },
           source: { type: "string", description: "Outlet name" },
           url: { type: "string", description: "Exact URL of the article, taken from a search result or a fetched page in this run" },
           topic: { type: "string", description: "One of the Topics named in the Interest profile" },
           mustKnow: { type: "boolean" },
-          summary: { type: "string", description: "2-3 sentences in English" },
+          summary: { type: "string", description: "2-3 sentences" },
           whyItMatters: { type: "string", description: "One line" },
+          language: { type: "string", description: "The language the headline, summary and whyItMatters are written in, as a two-letter code such as en or fi" },
           updateOf: {
             type: ["string", "null"],
             description: "For an Update, the id of the earlier item from recent-stories; null otherwise",
@@ -62,7 +63,7 @@ export function paperPrompt(options: { now: Date; profile: string; recent: Recen
   const yesterday = new Date(now.getTime() - DAY_MS);
   return `You are the editor of a personal Morning paper. Today is ${localDay(now)}. The reader has about five minutes.
 
-Find the news published or developed since yesterday morning (${localDay(yesterday)}) and pick about 10 items. Use web search and web fetch to find and check stories. Only use freely readable sources (no paywalls), prefer trustworthy high-quality outlets and avoid content farms and tabloids. Write every summary in English even when the source is in another language.
+Find the news published or developed since yesterday morning (${localDay(yesterday)}) and pick about 10 items. Use web search and web fetch to find and check stories. Only use freely readable sources (no paywalls), prefer trustworthy high-quality outlets and avoid content farms and tabloids. Write each item's headline, summary and whyItMatters in English, except when the source is in a language the Interest profile says the reader reads: then write them in the source's language. Set language to the language you wrote them in.
 
 The reader's Interest profile, which names the Topics:
 

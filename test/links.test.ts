@@ -3,7 +3,7 @@ import { build, fakeEngine, itemsOf, page, plain, recordedRun, recordedRunWith, 
 
 const extra = (url: string, headline: string): Item => ({
   headline, source: "Somewhere", url, topic: "World", mustKnow: false,
-  summary: "Something happened.", whyItMatters: "It might matter.",
+  summary: "Something happened.", whyItMatters: "It might matter.", language: "en",
 });
 
 async function paperWith(...added: Item[]) {
