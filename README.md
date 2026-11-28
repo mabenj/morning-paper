@@ -2,7 +2,7 @@
 
 A short daily news paper of about ten items that Claude picks from the web, served as a small Bun app.
 
-Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper then opens with 2–3 Must-know stories, followed by the rest grouped by Topic. The words used here are defined in [CONTEXT.md](CONTEXT.md).
+Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with three Feed lines (the day's weather, the electricity spot price and a Markets strip), then 2–3 Must-know stories, then the rest grouped by Topic. The words used here are defined in [CONTEXT.md](CONTEXT.md).
 
 TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No dependencies and no build step.
 
@@ -38,7 +38,9 @@ Topics, roughly in order of interest:
 | `MORNING_PAPER_TOKEN_FILE` | `data/claude-token` | A `claude setup-token` token, passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. If the file is missing, Claude Code uses its own login. |
 | `MORNING_PAPER_OWNER` | none | The owner's Sign-in name. Only this reader gets 👍/👎 and the Note box, and only their Feedback is recorded. Unset, nobody's is. |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where `serve` listens |
-| `TZ` | the system's | The paper's day is the local date in this time zone |
+| `MORNING_PAPER_LATLON` | none | Where the weather line is for, as `lat,lon` (e.g. `60.17,24.94`). Unset, the weather line says there's no forecast. |
+| `MORNING_PAPER_PLACE` | none | The place's name, shown at the start of the weather line |
+| `TZ` | the system's | The paper's day is the local date in this time zone. The spot price and the weather cover that day. |
 
 Every run of `claude -p` uses Claude Opus 5.5 at effort high, runs from an empty directory, and has MCP servers, skills, plugins, hooks and CLAUDE.md switched off. A run takes a few minutes. Claude Code reports its cost at API prices, roughly $1 a paper, and the paper shows that figure in its footer. On a Claude plan login, the run uses the plan's allowance instead and isn't billed.
 
@@ -53,6 +55,23 @@ The reader named by `MORNING_PAPER_OWNER` is the owner and gives Feedback:
 - A Note posts to `/papers/<id>/note`. Notes not yet applied go into the next morning's prompt, and count as applied once that paper is saved.
 
 Every other reader sees the same paper with no buttons and no Note box, and their opens record nothing. The page works without JS. With JS a tap saves in the background. Every Feedback event is kept with who gave it and when.
+
+### Feed lines
+
+The three lines above the Must-know items come from free, keyless data sources, fetched while Claude makes the paper. Their figures go from the source's answer to the page with only rounding for display, and never pass through Claude. Each feed tries its primary source, then its backup. A feed whose sources both fail leaves its line out and says so in one short line ("Spot price: no prices this morning."). The paper is still made, and the job's output says which source failed and why.
+
+| Line | Primary | Backup |
+|---|---|---|
+| Weather, 06:00–23:00: low and high, conditions, precipitation, wind and gusts | [FMI open data](https://en.ilmatieteenlaitos.fi/open-data), edited forecast | [MET Norway Locationforecast](https://api.met.no/weatherapi/locationforecast/2.0/documentation) |
+| Spot price for Finland, c/kWh incl. VAT: range, average, the 4 dearest hours | [sahkotin.fi](https://sahkotin.fi/api) | [spot-hinta.fi](https://api.spot-hinta.fi/swagger/ui) |
+| OMX Helsinki 25, S&P 500, Nasdaq Composite, STOXX 600 at the previous close | Yahoo Finance `v7/finance/spark` | CNBC's quote service |
+| EUR/USD | [ECB euro reference rate](https://data-api.ecb.europa.eu) | Yahoo Finance `EURUSD=X` |
+
+The footer credits the source each line came from, as FMI and MET Norway (CC BY 4.0) and the ECB ask. Every request sends the User-Agent `morning-paper/0.1`. Yahoo and CNBC refuse requests without one, and MET Norway asks for one that identifies the client.
+
+The index sources have no official API: Yahoo's terms forbid automated collection, and CNBC's endpoint is its website's backend. No keyless source with clean terms covers these four indices. The paper makes one call a day.
+
+The strip shows each index's last finished session and its change from the one before. A dry-run made while a market is open shows the session before, with its date when it isn't the newest figure's.
 
 ### The Interest profile and its weekly revision
 
@@ -70,7 +89,7 @@ The owner's paper on a Monday opens with "Your profile this week": the reason of
 bun src/main.ts dry-run
 ```
 
-This makes one real paper and uses one paper's worth of allowance. It prints the paper, every dropped item and the reason it was dropped, the run's cost, and how far the plan's 5-hour and weekly windows moved. It works on an in-memory copy of the database, so it saves nothing, not even the seed profile. It exits 1 when no paper could be made, the same as `make-paper`.
+This makes one real paper and uses one paper's worth of allowance. It prints the paper with its Feed lines, every feed that failed, every dropped item and the reason it was dropped, the run's cost, and how far the plan's 5-hour and weekly windows moved. It works on an in-memory copy of the database, so it saves nothing, not even the seed profile. It exits 1 when no paper could be made, the same as `make-paper`.
 
 ## Test
 
@@ -78,7 +97,7 @@ This makes one real paper and uses one paper's worth of allowance. It prints the
 bun test
 ```
 
-The tests build the whole app with the engine and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. Running them costs nothing: no network, no Claude.
+The tests build the whole app with the engine and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. The fake feeds replay responses recorded from the real sources on 28.11.2026 (`test/fixtures/feeds/`, coordinates changed), with a source made to fail per test. Running them costs nothing: no network, no Claude.
 
 ## Docker
 

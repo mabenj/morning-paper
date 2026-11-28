@@ -10,6 +10,8 @@ The words this app uses for what it does. Code, tests and docs use these terms w
 
 **Must-know**: the 2–3 biggest stories in the reader's country and the world that day, picked on breadth of coverage whatever the Interest profile says. They open the paper, and learning never changes how they are chosen.
 
+**Feed line**: one of the three lines that open a Paper, above the Must-know items: the day's weather, the electricity spot price, and the Markets strip (OMX Helsinki 25, S&P 500, Nasdaq, STOXX 600 and EUR/USD at the previous close). Its figures come from a **Feed**, a free data source, and never from Claude. A Feed that fails leaves its line out and says so; it never stops the Paper.
+
 **Item**: one story in a Paper: headline, source name, a 2–3 sentence summary, one line on why it matters, and the link to the article. Its link must be one the run actually found or fetched, or the Item is dropped.
 
 **Hot**: widely discussed by practitioners in the last day: covered by several independent outlets, or high on Hacker News, lobste.rs and the relevant subreddits, rather than a press release.

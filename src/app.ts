@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { paperText, renderArchive, renderPaper, renderProfile, type PaperView } from "./page";
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, type RecentStory } from "./prompt";
+import { readFeeds, type FeedLines } from "./feeds";
 
 export type EngineRequest = { prompt: string; schema: object };
 export type EngineRun = {
@@ -22,6 +23,11 @@ export type EngineRun = {
 export type Allowance = { fiveHour: number; week: number };
 /** The seam to Claude: one run of a prompt with a JSON schema for the answer. */
 export type Engine = { run(request: EngineRequest): Promise<EngineRun> };
+
+/** Where the weather line is for. */
+export type Place = { name: string; lat: number; lon: number };
+/** The seam to the data feeds: plain HTTP GETs to their sources, and the place for the weather. */
+export type Feeds = { place: Place | null; get(url: string): Promise<Response> };
 
 export type Item = {
   headline: string;
@@ -48,6 +54,7 @@ const WEEK_MS = 7 * 24 * 3600 * 1000;
 export type AppDeps = {
   db: Database;
   engine: Engine;
+  feeds: Feeds;
   now: () => Date;
   /** The seed Interest profile, imported only while the app has none. */
   seedProfile: string | null;
@@ -94,6 +101,8 @@ function migrate(db: Database) {
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'open', 'note')),
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER, text TEXT,
     who TEXT NOT NULL, at TEXT NOT NULL, applied_at TEXT)`);
+  db.run(`CREATE TABLE IF NOT EXISTS feed_lines (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id), json TEXT NOT NULL)`);
   // Every change to the Interest profile, with the profile as it was after it.
   db.run(`CREATE TABLE IF NOT EXISTS profile_log (
     id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('seed', 'owner', 'revision')),
@@ -196,7 +205,8 @@ export function createApp(deps: AppDeps) {
     const recent = recentStories(now);
     const notes = unappliedNotes();
     const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text) });
-    const run = await deps.engine.run({ prompt, schema: ITEM_SCHEMA });
+    const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
+    for (const problem of feeds.problems) deps.print(problem);
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
     for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);
@@ -209,7 +219,7 @@ export function createApp(deps: AppDeps) {
       if (updateOf && !earlier) deps.print(`Not an Update: ${item.headline} names ${updateOf}, which no recent paper has.`);
       return { ...item, update: earlier ? { id: earlier.id, headline: earlier.headline } : null };
     });
-    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items };
+    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines: feeds.lines, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 
@@ -236,6 +246,7 @@ export function createApp(deps: AppDeps) {
           item.update?.id ?? null, item.update?.headline ?? null,
         ),
       );
+      if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify(paper.lines));
     })();
   }
 
@@ -296,8 +307,10 @@ export function createApp(deps: AppDeps) {
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
       .all(paper.id) as (Item & { mustKnow: number; updateOf: string | null; updateHeadline: string | null })[];
+    const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
     return {
       ...paper,
+      lines: lines ? (JSON.parse(lines.json) as FeedLines) : null,
       items: items.map(({ updateOf, updateHeadline, ...item }) => ({
         ...item,
         mustKnow: item.mustKnow === 1,

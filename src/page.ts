@@ -1,7 +1,9 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
 import type { PaperItem, ProfileChange, Vote } from "./app";
+import type { FeedLines } from "./feeds";
 
-export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; items: PaperItem[] };
+/** `lines` is null for a paper made before it had opening lines. */
+export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[] };
 /** What the owner sees on top of the paper. Null for every other reader. */
 export type OwnerView = {
   votes: Map<number, Vote>;
@@ -46,6 +48,8 @@ nav a, main > p a { color: var(--link); }
   background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
 .note button { margin-top: 0.5rem; min-height: 2.75rem; padding: 0 1.25rem; font: 1rem system-ui, sans-serif; cursor: pointer; }
 .note li { margin: 0.25rem 0; }
+.lines { margin: 1rem 0 0; font: 0.9rem/1.45 system-ui, sans-serif; }
+.lines p { margin: 0 0 0.35rem; }
 .profile-text { white-space: pre-wrap; }
 .profile textarea { width: 100%; min-height: 18rem; padding: 0.5rem; font: 0.9rem/1.45 ui-monospace, monospace; color: inherit;
   background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
@@ -58,6 +62,27 @@ nav a, main > p a { color: var(--link); }
 .log p { margin: 0.2rem 0; }
 .log pre { white-space: pre-wrap; font: 0.85rem/1.4 ui-monospace, monospace; }
 `;
+
+const FAILED: Record<keyof FeedLines, string> = {
+  weather: "Weather: no forecast this morning.",
+  spot: "Spot price: no prices this morning.",
+  markets: "Markets: no figures this morning.",
+};
+
+/** The opening lines, each as its feed gave it, or one short line saying it failed. */
+const lineTexts = (lines: FeedLines) =>
+  (Object.keys(FAILED) as (keyof FeedLines)[]).map((key) => lines[key]?.text ?? FAILED[key]);
+
+function openingLines(lines: FeedLines | null) {
+  if (!lines) return "";
+  return `<section class="lines">${lineTexts(lines).map((t) => `<p>${esc(t)}</p>`).join("\n")}</section>`;
+}
+
+const credits = (lines: FeedLines | null) => {
+  const all = lines ? Object.values(lines).flatMap((line) => line?.credits ?? []) : [];
+  return all.length ? `Data: ${all.join(" · ")}` : "";
+};
+
 
 /** "2026-03-13/2" → the earlier paper's date and the item's anchor on it. */
 const earlier = (id: string) => {
@@ -129,6 +154,7 @@ export function paperText(paper: PaperView) {
   const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
   return [
     `Morning paper, ${longDate(paper.date)}`,
+    ...(paper.lines ? ["", ...lineTexts(paper.lines)] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
   ].join("\n");
 }
@@ -163,9 +189,10 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
     ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
     : "";
   return page(`<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
-${thisWeek}${sections(paper.items, { paperId: paper.id, owner })}
+${thisWeek}${openingLines(paper.lines)}
+${sections(paper.items, { paperId: paper.id, owner })}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
-<footer><p>${esc(cost(paper.costUsd))}</p></footer>`);
+<footer><p>${esc(credits(paper.lines))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);
 }
 
 const PROFILE_LINK = `\n<p><a href="/profile">Your Interest profile and how it changed</a></p>`;
