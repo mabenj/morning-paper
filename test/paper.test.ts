@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { build, fakeEngine, itemsOf, page, plain, recordedRun } from "./helpers";
 
@@ -58,4 +59,19 @@ test("markup in Claude's text shows as text and never reaches the page as HTML",
   expect(html).not.toContain("<img");
   expect(html).not.toContain("<b>");
   expect(plain(html)).toContain('Budget passes <script>alert("x")</script> <b>Examplia</b> Broadcasting <img src=x onerror=alert(1)> It passed.');
+});
+
+test("the paper says what its run cost at API prices", async () => {
+  const { app } = build();
+  await app.job("make-paper");
+
+  expect(plain((await page(app)).html)).toContain("This paper's run cost $1.13 at API prices.");
+});
+
+test("a paper made yesterday is not today's paper", async () => {
+  const db = new Database(":memory:");
+  await build({ db, now: new Date("2026-03-13T06:40:00Z") }).app.job("make-paper");
+  const { app } = build({ db, now: new Date("2026-03-14T06:40:00Z") });
+
+  expect(plain((await page(app)).html)).toContain("No paper today");
 });

@@ -46,12 +46,17 @@ function sections(items: Item[]) {
 }
 
 const longDate = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
+  new Date(`${date}T12:00:00Z`)
+    .toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
+    .replace(",", "");
+
+const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
 export function renderPaper(paper: PaperView | null) {
   const body = paper
     ? `<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
-${sections(paper.items)}`
+${sections(paper.items)}
+<footer><p>${esc(cost(paper.costUsd))}</p></footer>`
     : `<header><h1>Morning paper</h1></header><p>No paper today.</p>`;
   return `<!doctype html>
 <html lang="en">
