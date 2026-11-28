@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { paperText, renderArchive, renderPaper, renderProfile, type PaperView } from "./page";
 import { checkItems } from "./links";
-import { ITEM_SCHEMA, paperPrompt, type RecentStory } from "./prompt";
+import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, type RecentStory } from "./prompt";
 
 export type EngineRequest = { prompt: string; schema: object };
 export type EngineRun = {
@@ -43,6 +43,8 @@ const MIN_ITEMS = 4;
 /** A run that ended without a paper. */
 export class PaperFailed extends Error {}
 
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+
 export type AppDeps = {
   db: Database;
   engine: Engine;
@@ -65,7 +67,8 @@ export type FeedbackEvent = {
   date: string;
   /** The Note's text; null for the other kinds. */
   text: string | null;
-  /** The item it was about; null for a Note. */
+  /** The item it was about, by its place in the paper (0-based); null for a Note. */
+  position: number | null;
   headline: string | null;
   topic: string | null;
   url: string | null;
@@ -129,6 +132,56 @@ export function createApp(deps: AppDeps) {
   /** The profile log, newest first. */
   function profileLog() {
     return db.query("SELECT at, kind, who, reason, text FROM profile_log ORDER BY id DESC").all() as ProfileChange[];
+  }
+
+  /** The reason of the weekly revision a Monday paper opens with: the latest one in the week before the paper was made. */
+  function thisWeek(paper: PaperView) {
+    if (new Date(`${paper.date}T12:00:00Z`).getUTCDay() !== 1) return null;
+    const from = new Date(new Date(paper.madeAt).getTime() - WEEK_MS).toISOString();
+    const row = db
+      .query("SELECT reason FROM profile_log WHERE kind = 'revision' AND at > ? AND at <= ? ORDER BY id DESC LIMIT 1")
+      .get(from, paper.madeAt) as { reason: string | null } | null;
+    return row?.reason ?? null;
+  }
+
+  /** Feedback events from `since` on (an ISO timestamp), oldest first, with the item each was about. */
+  function feedback(since = ""): FeedbackEvent[] {
+    return db
+      .query(
+        `SELECT f.kind, f.who, f.at, f.text, p.date, f.position, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
+         FROM feedback f JOIN papers p ON p.id = f.paper_id
+         LEFT JOIN items i ON i.paper_id = f.paper_id AND i.position = f.position
+         WHERE f.at >= ? ORDER BY f.id`,
+      )
+      .all(since)
+      .map((row) => {
+        const event = row as FeedbackEvent & { mustKnow: number | null };
+        return { ...event, mustKnow: event.mustKnow === 1 };
+      });
+  }
+
+  /** Asks Claude for a revised profile from the week's Feedback, Must-know aside. The result is the exit code. */
+  async function reviseProfile() {
+    const notRevised = (why: string) => (deps.print(`Profile not revised: ${why}`), 1);
+    const current = profile();
+    if (!current) return notRevised("there is no Interest profile yet.");
+    const since = new Date(deps.now().getTime() - WEEK_MS).toISOString();
+    const week = feedback(since).filter((event) => event.who === deps.owner && !event.mustKnow);
+    if (!week.length) {
+      deps.print("No Feedback this week: the profile stays as it is.");
+      return 0;
+    }
+    const run = await deps.engine.run({ prompt: revisionPrompt({ profile: current, feedback: week }), schema: REVISION_SCHEMA });
+    if (!run.ok) return notRevised(`the engine failed: ${run.error}`);
+    const answer = run.output as { profile?: unknown; reason?: unknown } | null;
+    const [text, reason] = [answer?.profile, answer?.reason];
+    if (typeof text !== "string" || !text.trim() || typeof reason !== "string" || !reason.trim()) {
+      return notRevised("the answer had no profile or no reason.");
+    }
+    setProfile({ kind: "revision", who: null, reason: reason.trim(), text });
+    deps.print(`Revised the profile: ${reason.trim()}`);
+    if (run.costUsd !== null) deps.print(`Cost: $${run.costUsd.toFixed(2)} at API prices`);
+    return 0;
   }
 
   function profile() {
@@ -261,7 +314,8 @@ export function createApp(deps: AppDeps) {
       const html = (body: string) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
       const user = request.headers.get("remote-user") || null;
       const isOwner = deps.owner !== null && user === deps.owner;
-      const ownerView = (paper: { id: number } | null) => (isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id) } : null);
+      const ownerView = (paper: (PaperView & { id: number }) | null) =>
+        isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id), thisWeek: thisWeek(paper) } : null;
 
       if (request.method === "POST") {
         // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
@@ -333,24 +387,12 @@ export function createApp(deps: AppDeps) {
       return paper ? html(renderPaper(paper, null, ownerView(paper))) : notFound;
     },
 
-    /** Every Feedback event, oldest first, with the item it was about: what the weekly revision reads. */
-    feedback(): FeedbackEvent[] {
-      return db
-        .query(
-          `SELECT f.kind, f.who, f.at, f.text, p.date, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
-           FROM feedback f JOIN papers p ON p.id = f.paper_id
-           LEFT JOIN items i ON i.paper_id = f.paper_id AND i.position = f.position
-           ORDER BY f.id`,
-        )
-        .all()
-        .map((row) => {
-          const event = row as FeedbackEvent & { mustKnow: number | null };
-          return { ...event, mustKnow: event.mustKnow === 1 };
-        });
-    },
+    /** Every Feedback event, oldest first, with the item it was about; `since` (an ISO timestamp) leaves out older ones. */
+    feedback,
 
     /** Runs a command; the result is the process exit code. */
-    async job(name: "make-paper" | "dry-run"): Promise<number> {
+    async job(name: "make-paper" | "dry-run" | "revise-profile"): Promise<number> {
+      if (name === "revise-profile") return reviseProfile();
       try {
         const { paper, run, noteIds } = await makePaper();
         if (name === "dry-run") deps.print(paperText(paper));

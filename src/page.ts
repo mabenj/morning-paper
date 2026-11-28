@@ -3,7 +3,12 @@ import type { PaperItem, ProfileChange, Vote } from "./app";
 
 export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; items: PaperItem[] };
 /** What the owner sees on top of the paper. Null for every other reader. */
-export type OwnerView = { votes: Map<number, Vote>; notes: string[] } | null;
+export type OwnerView = {
+  votes: Map<number, Vote>;
+  notes: string[];
+  /** Monday's "Your profile this week": the weekly revision's reason. */
+  thisWeek?: string | null;
+} | null;
 
 const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -154,8 +159,11 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
     const earlier = latest ? ` <a href="/archive/${esc(latest)}">The latest is ${esc(longDate(latest))}'s.</a>` : "";
     return page(`<header><h1>Morning paper</h1></header><p>No paper today.${earlier}</p>`);
   }
+  const thisWeek = owner?.thisWeek
+    ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
+    : "";
   return page(`<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
-${sections(paper.items, { paperId: paper.id, owner })}
+${thisWeek}${sections(paper.items, { paperId: paper.id, owner })}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
 <footer><p>${esc(cost(paper.costUsd))}</p></footer>`);
 }
