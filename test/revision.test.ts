@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import type { EngineRun } from "../src/app";
-import { build, fakeEngine, OWNER, PARTNER, page, paths, plain, post, SEED } from "./helpers";
+import { build, fakeEngine, itemsOf, OWNER, PARTNER, page, paths, plain, post, recordedRun, SEED } from "./helpers";
 
 const REVISED = `${SEED.trim()}\n- More road racing, fewer build-tool releases.\n`;
 const REASON = "More weight on cycling: 👍 on the classic and no interest in build tools this week.";
@@ -74,6 +74,28 @@ test("the revision asks Claude with the current profile and the week's 👍/👎
   expect(prompt).not.toContain("👍 Popular build tool");
   expect(prompt).toContain("Opened: Probe returns its first close-up images of the outer moon (Space, 2026-03-13)");
   expect(prompt).toContain("Note (2026-03-14): More road racing, please.");
+});
+
+test("Feedback on two papers made the same day counts for each paper's own items", async () => {
+  const db = new Database(":memory:");
+  const morning = build({ db, now: FRIDAY }).app;
+  await morning.job("make-paper");
+  await vote(morning, "/", 3, "up");
+  await open(morning, "/", 4);
+  const remade = fakeEngine(recordedRun((run) => {
+    itemsOf(run)[3]!.headline = "Sprinter takes the stage after a late crash";
+    itemsOf(run)[4]!.headline = "Telescope spots a comet heading inwards";
+  }));
+  const later = build({ db, engine: remade.engine, now: at("2026-03-13T09:00:00Z") }).app;
+  await later.job("make-paper");
+  await vote(later, "/", 3, "down");
+  await open(later, "/", 4);
+
+  const [{ prompt }] = (await revise(db)).requests;
+  expect(prompt).toContain("👍 Rider breaks away on the final climb to win the spring classic (Cycling, 2026-03-13)");
+  expect(prompt).toContain("👎 Sprinter takes the stage after a late crash (Cycling, 2026-03-13)");
+  expect(prompt).toContain("Opened: Probe returns its first close-up images of the outer moon (Space, 2026-03-13)\n");
+  expect(prompt).toContain("Opened: Telescope spots a comet heading inwards (Space, 2026-03-13)\n");
 });
 
 test("Must-know items and Feedback older than the week are not part of what's learned", async () => {

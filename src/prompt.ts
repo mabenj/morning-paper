@@ -102,7 +102,7 @@ function feedbackLines(feedback: FeedbackEvent[]) {
   const opens = new Map<string, { event: FeedbackEvent; times: number }>();
   const notes: string[] = [];
   for (const e of feedback) {
-    const key = `${e.date}/${e.position}`;
+    const key = `${e.paperId}/${e.position}`;
     if (e.kind === "up" || e.kind === "down") votes.set(key, e);
     else if (e.kind === "open") opens.set(key, { event: e, times: (opens.get(key)?.times ?? 0) + 1 });
     else if (e.text) notes.push(`Note (${e.date}): ${e.text.trim().replace(/\s*\n\s*/g, " ")}`);

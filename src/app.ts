@@ -89,7 +89,8 @@ export type FeedbackEvent = {
   who: string;
   /** When it was given, as an ISO timestamp. */
   at: string;
-  /** The date of the paper it was given on. */
+  /** The paper it was given on, and that paper's date. */
+  paperId: number;
   date: string;
   /** The Note's text; null for the other kinds. */
   text: string | null;
@@ -186,7 +187,7 @@ export function createApp(deps: AppDeps) {
   function feedback(since = ""): FeedbackEvent[] {
     return db
       .query(
-        `SELECT f.kind, f.who, f.at, f.text, p.date, f.position, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
+        `SELECT f.kind, f.who, f.at, f.text, f.paper_id AS paperId, p.date, f.position, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
          FROM feedback f JOIN papers p ON p.id = f.paper_id
          LEFT JOIN items i ON i.paper_id = f.paper_id AND i.position = f.position
          WHERE f.at >= ? ORDER BY f.id`,
