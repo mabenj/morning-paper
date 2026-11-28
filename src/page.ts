@@ -35,10 +35,15 @@ function item(item: Item) {
 </article>`;
 }
 
-function sections(items: Item[]) {
-  const mustKnow = items.filter((i) => i.mustKnow);
+/** Must-know items, then the rest by Topic, Topics in the order Claude first used them. */
+function grouped(items: Item[]) {
   const byTopic = new Map<string, Item[]>();
   for (const i of items) if (!i.mustKnow) byTopic.set(i.topic, [...(byTopic.get(i.topic) ?? []), i]);
+  return { mustKnow: items.filter((i) => i.mustKnow), byTopic };
+}
+
+function sections(items: Item[]) {
+  const { mustKnow, byTopic } = grouped(items);
   return [
     mustKnow.length ? `<section><h2>Must-know</h2>${mustKnow.map(item).join("\n")}</section>` : "",
     ...[...byTopic].map(([topic, list]) => `<section><h2>${esc(topic)}</h2>${list.map(item).join("\n")}</section>`),
@@ -51,6 +56,17 @@ const longDate = (date: string) =>
     .replace(",", "");
 
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
+
+/** The paper as plain text, for the dry-run. */
+export function paperText(paper: PaperView) {
+  const block = (i: Item) => `* ${i.headline} (${i.source})\n  ${i.summary}\n  Why it matters: ${i.whyItMatters}\n  ${i.url}`;
+  const { mustKnow, byTopic } = grouped(paper.items);
+  const groups: [string, Item[]][] = [["Must-know", mustKnow], ...byTopic];
+  return [
+    `Morning paper, ${longDate(paper.date)}`,
+    ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
+  ].join("\n");
+}
 
 export function renderPaper(paper: PaperView | null) {
   const body = paper

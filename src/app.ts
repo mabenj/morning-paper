@@ -1,6 +1,6 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
-import { renderPaper, type PaperView } from "./page";
+import { paperText, renderPaper, type PaperView } from "./page";
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt } from "./prompt";
 
@@ -16,7 +16,10 @@ export type EngineRun = {
   fetched: { url: string; ok: boolean; text: string }[];
   /** What the run reported it cost at API prices. */
   costUsd: number | null;
+  /** The plan's usage limits at the start and end of the run, as fractions; null when the engine has none. */
+  allowance: { from: Allowance; to: Allowance } | null;
 };
+export type Allowance = { fiveHour: number; week: number };
 /** The seam to Claude: one run of a prompt with a JSON schema for the answer. */
 export type Engine = { run(request: EngineRequest): Promise<EngineRun> };
 
@@ -83,7 +86,7 @@ export function createApp(deps: AppDeps) {
     if (kept.length < MIN_ITEMS) {
       throw new PaperFailed(`only ${kept.length} item${kept.length === 1 ? "" : "s"} passed the link check, ${MIN_ITEMS} are needed.`);
     }
-    return { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept };
+    return { paper: { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept }, run };
   }
 
   function save(paper: PaperView) {
@@ -124,9 +127,17 @@ export function createApp(deps: AppDeps) {
     /** Runs a command; the result is the process exit code. */
     async job(name: "make-paper" | "dry-run"): Promise<number> {
       try {
-        const paper = await makePaper();
-        save(paper);
-        deps.print(`Made the paper for ${paper.date}: ${paper.items.length} items.`);
+        const { paper, run } = await makePaper();
+        if (name === "dry-run") deps.print(paperText(paper));
+        else save(paper);
+        const what = name === "dry-run" ? "Dry-run, nothing saved" : "Saved";
+        deps.print(`${what}: the paper for ${paper.date}, ${paper.items.length} items.`);
+        if (run.costUsd !== null) deps.print(`Cost: $${run.costUsd.toFixed(2)} at API prices`);
+        if (run.allowance) {
+          const pct = (n: number) => `${Math.round(n * 100)}%`;
+          const { from, to } = run.allowance;
+          deps.print(`Allowance used: 5-hour window ${pct(from.fiveHour)} → ${pct(to.fiveHour)}, week ${pct(from.week)} → ${pct(to.week)}`);
+        }
         return 0;
       } catch (error) {
         if (!(error instanceof PaperFailed)) throw error;
