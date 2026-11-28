@@ -1,6 +1,7 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
 import { renderPaper, type PaperView } from "./page";
+import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt } from "./prompt";
 
 export type EngineRequest = { prompt: string; schema: object };
@@ -73,8 +74,9 @@ export function createApp(deps: AppDeps) {
     const text = profile();
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
     const run = await deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA });
-    const items = (run.output as { items: Item[] }).items;
-    return { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items };
+    const { kept, dropped } = checkItems(run);
+    for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);
+    return { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept };
   }
 
   function save(paper: PaperView) {
