@@ -38,7 +38,7 @@ Topics, roughly in order of interest:
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where `serve` listens |
 | `TZ` | the system's | The paper's day is the local date in this time zone |
 
-Every run of `claude -p` uses Claude Opus 5.5 at effort high, runs from an empty directory, and has MCP servers, skills, plugins, hooks and CLAUDE.md switched off. A run takes about four minutes. Claude Code reports its cost at API prices, about $1–2 a paper, and the paper shows that figure in its footer. On a Claude plan login, the run uses the plan's allowance instead and isn't billed.
+Every run of `claude -p` uses Claude Opus 5.5 at effort high, runs from an empty directory, and has MCP servers, skills, plugins, hooks and CLAUDE.md switched off. A run takes a few minutes. Claude Code reports its cost at API prices, roughly $1 a paper, and the paper shows that figure in its footer. On a Claude plan login, the run uses the plan's allowance instead and isn't billed.
 
 ## Dry-run
 
