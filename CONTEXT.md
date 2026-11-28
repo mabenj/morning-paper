@@ -22,6 +22,10 @@ The words this app uses for what it does. Code, tests and docs use these terms w
 
 **Note**: free text the owner leaves on a Paper to steer the next ones ("more local news, less funding rounds").
 
+**Revision**: the weekly change Claude makes to the Interest profile from the week's Feedback, Must-know aside, with a short reason. Monday's Paper opens with that reason as "Your profile this week".
+
+**Profile log**: every change to the Interest profile: the seed import, each Revision and each edit by the owner, with who made it and why.
+
 **Engine**: what the app asks to make a Paper. The default runs Claude Code headless (`claude -p`) with web search and web fetch as its only tools.
 
 **Run**: one Engine call that makes a Paper. A Run that fails, or that has too few Items left after the link check, makes no Paper.

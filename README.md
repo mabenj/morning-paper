@@ -14,6 +14,7 @@ You need [Bun](https://bun.sh) and the [Claude Code CLI](https://code.claude.com
 bun src/main.ts make-paper   # make today's paper and save it (exit 1 if no paper could be made)
 bun src/main.ts serve        # serve the paper on $PORT: today's at /, the archive at /archive, a past one at /archive/YYYY-MM-DD
 bun src/main.ts dry-run      # make one real paper, print it, save nothing
+bun src/main.ts revise-profile  # revise the Interest profile from the week's Feedback (exit 1 if it couldn't)
 ```
 
 The first run imports the seed Interest profile from `MORNING_PAPER_SEED`. Once the app has a profile, it ignores the seed. The profile is plain text that names the Topics, for example:
@@ -52,6 +53,16 @@ The reader named by `MORNING_PAPER_OWNER` is the owner and gives Feedback:
 - A Note posts to `/papers/<id>/note`. Notes not yet applied go into the next morning's prompt, and count as applied once that paper is saved.
 
 Every other reader sees the same paper with no buttons and no Note box, and their opens record nothing. The page works without JS. With JS a tap saves in the background. Every Feedback event is kept with who gave it and when.
+
+### The Interest profile and its weekly revision
+
+The owner reads the Interest profile at `/profile`, with its log: every change, newest first, with who made it, why, and the profile as it was after it. The owner edits it there (a post to `/profile` with `profile` and an optional `reason`), and the edit is logged as theirs. Every other reader gets 403 there.
+
+`revise-profile` is meant to run once a week, on Sunday night, from a timer outside the app. It gives Claude the current profile and the owner's Feedback of the last 7 days: the vote that stands on each item, the items opened, and the Notes. Votes and opens on Must-know items are left out, so learning never touches them. Claude returns a revised profile and a short reason. The new profile replaces the old, and the log records the change with its reason. A week with no Feedback asks Claude nothing and changes nothing.
+
+It exits 0 when the profile was revised or there was nothing to learn from, and 1 when the run failed or Claude's answer had no profile or no reason; the profile is then left as it was. A usage error exits 2.
+
+The owner's paper on a Monday opens with "Your profile this week": the reason of the latest revision in the week before that paper was made. Other days, and other readers, don't get it.
 
 ## Dry-run
 

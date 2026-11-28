@@ -1,4 +1,4 @@
-// The real wiring: `bun src/main.ts serve | make-paper | dry-run`. Paths come from the environment.
+// The real wiring: `bun src/main.ts serve | make-paper | dry-run | revise-profile`. Paths come from the environment.
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -12,8 +12,8 @@ const tokenFile = env.MORNING_PAPER_TOKEN_FILE ?? "data/claude-token";
 const port = Number(env.PORT ?? 8080);
 
 const command = process.argv[2];
-if (command !== "serve" && command !== "make-paper" && command !== "dry-run") {
-  console.error("Usage: bun src/main.ts serve | make-paper | dry-run");
+if (command !== "serve" && command !== "make-paper" && command !== "dry-run" && command !== "revise-profile") {
+  console.error("Usage: bun src/main.ts serve | make-paper | dry-run | revise-profile");
   process.exit(2);
 }
 
