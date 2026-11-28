@@ -1,5 +1,5 @@
 // What Claude is asked each morning and each Sunday night, and the shapes its answers must take.
-import type { FeedbackEvent } from "./app";
+import type { FeedbackEvent } from "./store";
 import { DAY_MS, localDay } from "./dates";
 
 export const ITEM_SCHEMA = {

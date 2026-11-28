@@ -1,5 +1,6 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
-import type { PaperItem, ProfileChange, Vote } from "./app";
+import type { PaperItem } from "./app";
+import type { ProfileChange, Vote } from "./store";
 import type { FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
 import { dateWithoutYear, localDay, localDayAndTime, longDate } from "./dates";
