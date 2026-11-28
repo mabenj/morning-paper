@@ -1,3 +1,67 @@
 # morning-paper
 
 A short daily news paper of about ten items that Claude picks from the web, served as a small Bun app.
+
+Each morning the app gives Claude the date and the reader's Interest profile and asks for structured items. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper then opens with 2–3 Must-know stories, followed by the rest grouped by Topic. The words used here are defined in [CONTEXT.md](CONTEXT.md).
+
+TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No dependencies and no build step.
+
+## Run it
+
+You need [Bun](https://bun.sh) and the [Claude Code CLI](https://code.claude.com), logged in or with a token (see below).
+
+```sh
+bun src/main.ts make-paper   # make today's paper and save it (exit 1 if no paper could be made)
+bun src/main.ts serve        # serve today's paper on $PORT
+bun src/main.ts dry-run      # make one real paper, print it, save nothing
+```
+
+The first run imports the seed Interest profile from `MORNING_PAPER_SEED`. Once the app has a profile, it ignores the seed. The profile is plain text that names the Topics, for example:
+
+```text
+I live in Lakeside, a mid-sized town in Examplia, and read in English.
+
+Topics, roughly in order of interest:
+- Cycling: road racing, the big tours
+- Lakeside: local news
+- World: international news
+- Open source: releases and what's hot
+```
+
+### Configuration
+
+| Variable | Default | What it is |
+|---|---|---|
+| `MORNING_PAPER_DB` | `data/morning-paper.sqlite` | The SQLite database |
+| `MORNING_PAPER_SEED` | `data/seed-profile.txt` | Seed Interest profile, read only while the database has none |
+| `MORNING_PAPER_TOKEN_FILE` | `data/claude-token` | A `claude setup-token` token, passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. If the file is missing, Claude Code uses its own login. |
+| `PORT`, `HOST` | `8080`, `0.0.0.0` | Where `serve` listens |
+| `TZ` | the system's | The paper's day is the local date in this time zone |
+
+Every run of `claude -p` uses Claude Opus 5.5 at effort high, runs from an empty directory, and has MCP servers, skills, plugins, hooks and CLAUDE.md switched off. A run takes about four minutes. Claude Code reports its cost at API prices, about $1–2 a paper, and the paper shows that figure in its footer. On a Claude plan login, the run uses the plan's allowance instead and isn't billed.
+
+## Dry-run
+
+```sh
+bun src/main.ts dry-run
+```
+
+This makes one real paper and uses one paper's worth of allowance. It prints the paper, every dropped item and the reason it was dropped, the run's cost, and how far the plan's 5-hour and weekly windows moved. It works on an in-memory copy of the database, so it saves nothing, not even the seed profile. It exits 1 when no paper could be made, the same as `make-paper`.
+
+## Test
+
+```sh
+bun test
+```
+
+The tests build the whole app with the engine and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. Running them costs nothing: no network, no Claude.
+
+## Docker
+
+The `Dockerfile` builds an image with Bun and a pinned Claude Code CLI. It expects a volume at `/data`, writable by uid 1000, holding the database, the seed profile, the token file and Claude Code's config dir. Every path can be overridden with the variables above.
+
+```sh
+docker build -t morning-paper .
+docker run --rm -v "$PWD/data:/data" -e TZ=Europe/Paris -p 127.0.0.1:8080:8080 morning-paper
+docker run --rm -v "$PWD/data:/data" -e TZ=Europe/Paris morning-paper bun src/main.ts make-paper
+```
