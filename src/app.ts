@@ -30,6 +30,9 @@ export type Item = {
   whyItMatters: string;
 };
 
+/** Fewer items than this, after the link check, is no paper: a slow day still has four stories worth reading. */
+const MIN_ITEMS = 4;
+
 /** A run that ended without a paper. */
 export class PaperFailed extends Error {}
 
@@ -74,8 +77,12 @@ export function createApp(deps: AppDeps) {
     const text = profile();
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
     const run = await deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA });
+    if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
     for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);
+    if (kept.length < MIN_ITEMS) {
+      throw new PaperFailed(`only ${kept.length} item${kept.length === 1 ? "" : "s"} passed the link check, ${MIN_ITEMS} are needed.`);
+    }
     return { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept };
   }
 
