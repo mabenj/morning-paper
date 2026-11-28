@@ -1,6 +1,6 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
-import { paperText, renderPaper, type PaperView } from "./page";
+import { paperText, renderArchive, renderPaper, type PaperView } from "./page";
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, type RecentStory } from "./prompt";
 
@@ -161,8 +161,21 @@ export function createApp(deps: AppDeps) {
   return {
     async fetch(request: Request): Promise<Response> {
       const { pathname } = new URL(request.url);
-      if (request.method !== "GET" || pathname !== "/") return new Response("Not found", { status: 404 });
-      return new Response(renderPaper(paperOn(dayOf(deps.now()))), { headers: { "content-type": "text/html; charset=utf-8" } });
+      const notFound = new Response("Not found", { status: 404 });
+      const html = (body: string) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
+      if (request.method !== "GET") return notFound;
+      if (pathname === "/") {
+        const today = dayOf(deps.now());
+        const latest = db.query("SELECT MAX(date) AS date FROM papers WHERE date < ?").get(today) as { date: string | null };
+        return html(renderPaper(paperOn(today), latest.date));
+      }
+      if (pathname === "/archive") {
+        const papers = db.query("SELECT DISTINCT date FROM papers ORDER BY date DESC").all() as { date: string }[];
+        return html(renderArchive(papers.map(({ date }) => ({ date, items: paperOn(date)!.items.length }))));
+      }
+      const date = pathname.match(/^\/archive\/(\d{4}-\d{2}-\d{2})$/)?.[1];
+      const paper = date ? paperOn(date) : null;
+      return paper ? html(renderPaper(paper)) : notFound;
     },
 
     /** Runs a command; the result is the process exit code. */

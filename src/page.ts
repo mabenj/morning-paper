@@ -26,6 +26,11 @@ article h3 a { color: inherit; text-decoration: none; }
 .update { margin: 0 0 0.3rem; color: var(--muted); font: 0.8rem/1.3 system-ui, sans-serif; }
 .update strong { color: var(--ink); text-transform: uppercase; letter-spacing: 0.06em; }
 .update a { color: var(--link); }
+nav { display: flex; gap: 1.2rem; margin-bottom: 0.6rem; font: 0.85rem/1.3 system-ui, sans-serif; }
+nav a, main > p a { color: var(--link); }
+.archive { padding: 0; list-style: none; }
+.archive li { padding: 0.7rem 0; border-bottom: 1px solid var(--rule); }
+.archive .count { color: var(--muted); font: 0.8rem/1.3 system-ui, sans-serif; }
 `;
 
 /** "2026-03-13/2" → the earlier paper's date and the item's anchor on it. */
@@ -89,12 +94,27 @@ export function paperText(paper: PaperView) {
   ].join("\n");
 }
 
-export function renderPaper(paper: PaperView | null) {
-  const body = paper
-    ? `<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
+/** A paper; with none, "No paper today" and a link to the latest earlier paper, if there is one. */
+export function renderPaper(paper: PaperView | null, latest: string | null = null) {
+  if (!paper) {
+    const earlier = latest ? ` <a href="/archive/${esc(latest)}">The latest is ${esc(longDate(latest))}'s.</a>` : "";
+    return page(`<header><h1>Morning paper</h1></header><p>No paper today.${earlier}</p>`);
+  }
+  return page(`<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
 ${sections(paper.items)}
-<footer><p>${esc(cost(paper.costUsd))}</p></footer>`
-    : `<header><h1>Morning paper</h1></header><p>No paper today.</p>`;
+<footer><p>${esc(cost(paper.costUsd))}</p></footer>`);
+}
+
+/** The archive: every paper by date, newest first. */
+export function renderArchive(papers: { date: string; items: number }[]) {
+  const rows = papers.map(
+    (p) => `<li><a href="/archive/${esc(p.date)}">${esc(longDate(p.date))}</a> <span class="count">${p.items} items</span></li>`,
+  );
+  return page(`<header><h1>Archive</h1></header>
+${rows.length ? `<ul class="archive">${rows.join("\n")}</ul>` : "<p>No papers yet.</p>"}`);
+}
+
+function page(body: string) {
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -104,6 +124,7 @@ ${sections(paper.items)}
 <style>${STYLE}</style>
 </head>
 <body><main>
+<nav><a href="/">Today</a> <a href="/archive">Archive</a></nav>
 ${body}
 </main></body>
 </html>`;
