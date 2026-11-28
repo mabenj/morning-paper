@@ -391,6 +391,7 @@ export function createApp(deps: AppDeps) {
         const origin = request.headers.get("origin");
         if (origin !== null && URL.parse(origin)?.host !== url.host) return new Response("Cross-site post refused.", { status: 403 });
         const notAForm = new Response("Expected a form post.", { status: 400 });
+        const notOwnersFeedback = new Response("Only the owner's Feedback counts.", { status: 403 });
 
         if (pathname === "/claude-login/start" || pathname === "/claude-login/code") {
           if (!isOwner) return ownerOnly;
@@ -407,8 +408,8 @@ export function createApp(deps: AppDeps) {
         if (vote) {
           const [paperId, position] = [Number(vote[1]), Number(vote[2])];
           const paper = storedPaper(paperId);
+          if (!isOwner) return notOwnersFeedback;
           if (!paper || !storedItem(paperId, position)) return notFound;
-          if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
           const form = await formOf(request);
           if (!form) return notAForm;
           const value = form.get("vote");
@@ -432,8 +433,8 @@ export function createApp(deps: AppDeps) {
         if (note) {
           const paperId = Number(note[1]);
           const paper = storedPaper(paperId);
+          if (!isOwner) return notOwnersFeedback;
           if (!paper) return notFound;
-          if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
           const form = await formOf(request);
           if (!form) return notAForm;
           const text = String(form.get("note") ?? "").trim();

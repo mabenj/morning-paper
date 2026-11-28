@@ -222,3 +222,15 @@ test("a post whose body isn't a form is refused as a bad request and records not
   }
   expect(app.feedback()).toEqual([]);
 });
+
+test("another Household member's Feedback is refused whether or not the paper or item exists", async () => {
+  const { app } = await madePaper();
+
+  for (const path of ["/papers/1/items/99/vote", "/papers/99/items/0/vote", "/papers/99/note"]) {
+    for (const reader of [PARTNER, undefined]) {
+      const { status } = await post(app, path, { vote: "up", note: "More cycling." }, reader);
+      expect({ path, status }).toEqual({ path, status: 403 });
+    }
+    expect({ path, status: (await post(app, path, { vote: "up", note: "More cycling." }, OWNER)).status }).toEqual({ path, status: 404 });
+  }
+});
