@@ -15,13 +15,15 @@ const FLAGS = [
   "--output-format", "stream-json", "--verbose",
 ];
 
+/** A run not finished by then is killed. */
+const RUN_MS = 20 * 60 * 1000;
+
 export type ClaudeOptions = {
   /** A file holding a `claude setup-token` token. Without one, the run uses the machine's own Claude login. */
   tokenFile?: string;
-  timeoutMs?: number;
 };
 
-export function claudeCode({ tokenFile, timeoutMs = 20 * 60 * 1000 }: ClaudeOptions = {}): Engine {
+export function claudeCode({ tokenFile }: ClaudeOptions = {}): Engine {
   return {
     async run({ prompt, schema }) {
       const env = { ...process.env };
@@ -32,7 +34,7 @@ export function claudeCode({ tokenFile, timeoutMs = 20 * 60 * 1000 }: ClaudeOpti
         const proc = Bun.spawn(["claude", "-p", prompt, ...FLAGS, "--json-schema", JSON.stringify(schema)], {
           cwd, env, stdin: "ignore", stdout: "pipe", stderr: "pipe",
         });
-        const timer = setTimeout(() => proc.kill(), timeoutMs);
+        const timer = setTimeout(() => proc.kill(), RUN_MS);
         const [out, err, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
         clearTimeout(timer);
         const run = readStream(out);

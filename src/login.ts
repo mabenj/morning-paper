@@ -13,7 +13,7 @@ export type LoginOutcome = "saved" | "wrong-code" | "timed-out" | "no-link";
 export type TokenDates = { made: Date; ends: Date };
 
 /** setup-token has no timeout of its own: an attempt not finished by then is killed. */
-export const ATTEMPT_MS = 10 * 60 * 1000;
+const ATTEMPT_MS = 10 * 60 * 1000;
 /** How long to wait for the link after starting, and for the token after the code. */
 const WAIT_MS = 30 * 1000;
 
