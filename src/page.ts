@@ -1,7 +1,9 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
-import type { Item } from "./app";
+import type { Item, Vote } from "./app";
 
-export type PaperView = { date: string; madeAt: string; costUsd: number | null; items: Item[] };
+export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; items: Item[] };
+/** What the owner sees on top of the paper. Null for every other reader. */
+export type OwnerView = { votes: Map<number, Vote> } | null;
 
 const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -23,15 +25,31 @@ article h3 a { color: inherit; text-decoration: none; }
 .summary { margin: 0 0 0.4rem; }
 .why { margin: 0 0 0.4rem; font-style: italic; }
 .more a { color: var(--link); font: 0.85rem/1.3 system-ui, sans-serif; }
+.vote { display: flex; gap: 0.75rem; margin: 0.6rem 0 0; }
+.vote button { min-width: 3.5rem; min-height: 2.75rem; border: 1px solid var(--rule); border-radius: 0.5rem;
+  background: transparent; font-size: 1.3rem; cursor: pointer; }
+.vote button[aria-pressed="true"] { border-color: var(--link); background: color-mix(in srgb, var(--link) 18%, transparent); }
 `;
 
-function item(item: Item) {
-  return `<article>
-  <h3><a href="${esc(item.url)}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>
+/** How one item is drawn: its link, and for the owner its 👍/👎. */
+type ItemContext = { paperId?: number; positions: Map<Item, number>; owner: OwnerView };
+
+function item(item: Item, ctx: ItemContext) {
+  const position = ctx.positions.get(item)!;
+  const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/items/${position}`;
+  const href = esc(item.url);
+  const vote = ctx.owner?.votes.get(position);
+  const button = (value: Vote, label: string, emoji: string) =>
+    `<button name="vote" value="${value}" aria-label="${label}" aria-pressed="${vote === value}">${emoji}</button>`;
+  const buttons = ctx.owner && base
+    ? `\n  <form class="vote" method="post" action="${base}/vote">${button("up", "More like this", "👍")}${button("down", "Less like this", "👎")}</form>`
+    : "";
+  return `<article${base ? ` id="item-${ctx.paperId}-${position}"` : ""}>
+  <h3><a href="${href}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>
   <p class="source">${esc(item.source)}</p>
   <p class="summary">${esc(item.summary)}</p>
   <p class="why">Why it matters: ${esc(item.whyItMatters)}</p>
-  <p class="more"><a href="${esc(item.url)}" rel="noopener noreferrer">Read at ${esc(item.source)}</a></p>
+  <p class="more"><a href="${href}" rel="noopener noreferrer">Read at ${esc(item.source)}</a></p>${buttons}
 </article>`;
 }
 
@@ -42,11 +60,13 @@ function grouped(items: Item[]) {
   return { mustKnow: items.filter((i) => i.mustKnow), byTopic };
 }
 
-function sections(items: Item[]) {
-  const { mustKnow, byTopic } = grouped(items);
+function sections(paper: PaperView, owner: OwnerView) {
+  const ctx: ItemContext = { paperId: paper.id, positions: new Map(paper.items.map((i, n) => [i, n])), owner };
+  const list = (items: Item[]) => items.map((i) => item(i, ctx)).join("\n");
+  const { mustKnow, byTopic } = grouped(paper.items);
   return [
-    mustKnow.length ? `<section><h2>Must-know</h2>${mustKnow.map(item).join("\n")}</section>` : "",
-    ...[...byTopic].map(([topic, list]) => `<section><h2>${esc(topic)}</h2>${list.map(item).join("\n")}</section>`),
+    mustKnow.length ? `<section><h2>Must-know</h2>${list(mustKnow)}</section>` : "",
+    ...[...byTopic].map(([topic, items]) => `<section><h2>${esc(topic)}</h2>${list(items)}</section>`),
   ].join("\n");
 }
 
@@ -68,10 +88,10 @@ export function paperText(paper: PaperView) {
   ].join("\n");
 }
 
-export function renderPaper(paper: PaperView | null) {
+export function renderPaper(paper: PaperView | null, owner: OwnerView = null) {
   const body = paper
     ? `<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
-${sections(paper.items)}
+${sections(paper, owner)}
 <footer><p>${esc(cost(paper.costUsd))}</p></footer>`
     : `<header><h1>Morning paper</h1></header><p>No paper today.</p>`;
   return `<!doctype html>

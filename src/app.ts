@@ -46,7 +46,12 @@ export type AppDeps = {
   /** The seed Interest profile, imported only while the app has none. */
   seedProfile: string | null;
   print: (line: string) => void;
+  /** The owner's Sign-in name: only their Feedback counts. Null when nobody is the owner. */
+  owner: string | null;
 };
+
+/** One Feedback event. Votes are kept as events too: an item's latest vote is the one that stands. */
+export type Vote = "up" | "down";
 
 function migrate(db: Database) {
   db.run(`CREATE TABLE IF NOT EXISTS profile (
@@ -57,11 +62,21 @@ function migrate(db: Database) {
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER NOT NULL,
     headline TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, topic TEXT NOT NULL,
     must_know INTEGER NOT NULL, summary TEXT NOT NULL, why TEXT NOT NULL)`);
+  db.run(`CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'open', 'note')),
+    paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER, text TEXT,
+    who TEXT NOT NULL, at TEXT NOT NULL, applied_at TEXT)`);
 }
 
 /** The paper's date: the local calendar day of `now`. */
 const dayOf = (now: Date) =>
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+
+/** After a form post: a page load gets sent back to the page, the page's own script just gets an answer. */
+const done = (request: Request, back: string) =>
+  request.headers.get("accept")?.includes("text/html")
+    ? new Response(null, { status: 303, headers: { location: back } })
+    : new Response(null, { status: 204 });
 
 export function createApp(deps: AppDeps) {
   const { db } = deps;
@@ -103,7 +118,28 @@ export function createApp(deps: AppDeps) {
     })();
   }
 
-  function todaysPaper(): PaperView | null {
+  /** The owner's standing vote on each item of a paper, by position. */
+  function votes(paperId: number) {
+    const rows = db
+      .query(
+        `SELECT position, kind FROM feedback WHERE paper_id = ? AND kind IN ('up', 'down')
+         AND id IN (SELECT MAX(id) FROM feedback WHERE paper_id = ? AND kind IN ('up', 'down') GROUP BY position)`,
+      )
+      .all(paperId, paperId) as { position: number; kind: Vote }[];
+    return new Map(rows.map((row) => [row.position, row.kind]));
+  }
+
+  function storedItem(paperId: number, position: number) {
+    return db.query("SELECT url FROM items WHERE paper_id = ? AND position = ?").get(paperId, position) as { url: string } | null;
+  }
+
+  function record(kind: Vote | "open" | "note", paperId: number, position: number | null, who: string, text: string | null = null) {
+    db.query("INSERT INTO feedback (kind, paper_id, position, text, who, at) VALUES (?, ?, ?, ?, ?, ?)").run(
+      kind, paperId, position, text, who, deps.now().toISOString(),
+    );
+  }
+
+  function todaysPaper(): (PaperView & { id: number }) | null {
     const paper = db
       .query("SELECT id, date, made_at AS madeAt, cost_usd AS costUsd FROM papers WHERE date = ? ORDER BY id DESC LIMIT 1")
       .get(dayOf(deps.now())) as { id: number; date: string; madeAt: string; costUsd: number | null } | null;
@@ -120,8 +156,27 @@ export function createApp(deps: AppDeps) {
   return {
     async fetch(request: Request): Promise<Response> {
       const { pathname } = new URL(request.url);
-      if (request.method !== "GET" || pathname !== "/") return new Response("Not found", { status: 404 });
-      return new Response(renderPaper(todaysPaper()), { headers: { "content-type": "text/html; charset=utf-8" } });
+      const user = request.headers.get("remote-user") || null;
+      const isOwner = deps.owner !== null && user === deps.owner;
+
+      if (request.method === "GET" && pathname === "/") {
+        const paper = todaysPaper();
+        const reader = isOwner && paper ? { votes: votes(paper.id) } : null;
+        return new Response(renderPaper(paper, reader), { headers: { "content-type": "text/html; charset=utf-8" } });
+      }
+
+      const vote = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/vote$/);
+      if (request.method === "POST" && vote) {
+        const [paperId, position] = [Number(vote[1]), Number(vote[2])];
+        if (!storedItem(paperId, position)) return new Response("Not found", { status: 404 });
+        if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
+        const value = (await request.formData()).get("vote");
+        if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
+        record(value, paperId, position, user!);
+        return done(request, `/#item-${paperId}-${position}`);
+      }
+
+      return new Response("Not found", { status: 404 });
     },
 
     /** Runs a command; the result is the process exit code. */
