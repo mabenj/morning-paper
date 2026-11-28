@@ -1,0 +1,110 @@
+import { Database } from "bun:sqlite";
+import { expect, test } from "bun:test";
+import { build, fakeEngine, itemsOf, page, plain, recordedRun } from "./helpers";
+
+test("today's paper opens with the Must-know items, then the rest under their Topics", async () => {
+  const { app } = build();
+  expect(await app.job("make-paper")).toBe(0);
+
+  const text = plain((await page(app)).html);
+  const order = [
+    "Must-know",
+    "Examplia's parliament passes the rail link budget",
+    "Ceasefire talks resume",
+    "Lakeside",
+    "Lakeside opens its new harbour bridge",
+    "Lakeside council approves a second night-bus line",
+    "Cycling",
+    "Rider breaks away on the final climb",
+    "Space",
+    "Probe returns its first close-up images",
+    "Open source",
+    "Popular build tool ships version 5",
+    "Critical flaw in a widely used image library",
+  ];
+  const positions = order.map((part) => text.indexOf(part));
+  expect(positions).not.toContain(-1);
+  expect(positions).toEqual([...positions].sort((a, b) => a - b));
+});
+
+test("each item shows its headline, source, summary, why it matters and the link", async () => {
+  const { app } = build();
+  await app.job("make-paper");
+
+  const { html } = await page(app);
+  const text = plain(html);
+  expect(text).toContain(
+    "Probe returns its first close-up images of the outer moon Orbit Report " +
+      "The probe passed 1,200 km above the moon's surface on Thursday and sent back the first detailed images. " +
+      "Scientists say the ridges suggest liquid water below the ice. More data will come down over the next three weeks. " +
+      "Why it matters: Confirming water there would make it a prime target for the next mission.",
+  );
+  const probe = html.slice(html.lastIndexOf("<article", html.indexOf("Probe returns")));
+  const link = probe.match(/href="([^"]+)"/)![1]!;
+  expect((await page(app, link)).location).toBe("https://orbitreport.example/missions/probe-first-close-up-outer-moon");
+});
+
+test("markup in Claude's text shows as text and never reaches the page as HTML", async () => {
+  const { engine } = fakeEngine(
+    recordedRun((run) => {
+      const [first] = itemsOf(run);
+      first.headline = 'Budget passes <script>alert("x")</script>';
+      first.summary = "<img src=x onerror=alert(1)> It passed.";
+      first.source = "<b>Examplia</b> Broadcasting";
+    }),
+  );
+  const { app } = build({ engine });
+  await app.job("make-paper");
+
+  const { html } = await page(app);
+  expect(html).not.toContain("<script>alert");
+  expect(html).not.toContain("<img");
+  expect(html).not.toContain("<b>");
+  expect(plain(html)).toContain('Budget passes <script>alert("x")</script> <b>Examplia</b> Broadcasting <img src=x onerror=alert(1)> It passed.');
+});
+
+test("the paper says what its run cost at API prices", async () => {
+  const { app } = build();
+  await app.job("make-paper");
+
+  expect(plain((await page(app)).html)).toContain("This paper's run cost $1.13 at API prices.");
+});
+
+test("a paper made yesterday is not today's paper", async () => {
+  const db = new Database(":memory:");
+  await build({ db, now: new Date("2026-03-13T06:40:00Z") }).app.job("make-paper");
+  const { app } = build({ db, now: new Date("2026-03-14T06:40:00Z") });
+
+  expect(plain((await page(app)).html)).toContain("No paper today");
+});
+
+/** The headlines under each section header of today's page, in order. */
+async function sectionsOf(app: ReturnType<typeof build>["app"]) {
+  const { html } = await page(app);
+  return [...html.matchAll(/<section><h2>([^<]+)<\/h2>([\s\S]*?)<\/section>/g)].map(([, header, body]) => [
+    header,
+    [...body!.matchAll(/<h3><a [^>]+>([^<]+)<\/a>/g)].map(([, headline]) => headline!.slice(0, 20)),
+  ]);
+}
+
+test("more than three Must-know items: the first three open the paper, the rest go under their Topics", async () => {
+  const { engine } = fakeEngine(recordedRun((run) => itemsOf(run).slice(2, 5).forEach((item) => (item.mustKnow = true))));
+  const { app } = build({ engine });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(await sectionsOf(app)).toEqual([
+    ["Must-know", ["Examplia&#39;s parli", "Ceasefire talks resu", "Lakeside opens its n"]],
+    ["Cycling", ["Rider breaks away on"]],
+    ["Space", ["Probe returns its fi"]],
+    ["Open source", ["Popular build tool s", "Critical flaw in a w"]],
+    ["Lakeside", ["Lakeside council app"]],
+  ]);
+});
+
+test("a paper with fewer than two Must-know items is still made", async () => {
+  const { engine } = fakeEngine(recordedRun((run) => itemsOf(run).forEach((item) => (item.mustKnow = false))));
+  const { app } = build({ engine });
+
+  expect(await app.job("make-paper")).toBe(0);
+  expect((await sectionsOf(app)).map(([header]) => header)).not.toContain("Must-know");
+});

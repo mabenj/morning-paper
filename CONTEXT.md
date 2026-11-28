@@ -1,0 +1,35 @@
+# Morning paper
+
+The words this app uses for what it does. Code, tests and docs use these terms with these meanings.
+
+**Paper** (Morning paper): one day's short news paper of about ten Items, made once in the morning and read on a phone. A day without one shows "No paper today" and links to the latest earlier Paper.
+
+**Interest profile**: plain text saying what the reader cares about, in their own words, and naming the Topics. Claude reads it every morning. A fresh install imports it once from a seed file; after that the app's copy is the one that counts.
+
+**Topic**: a subject area named in the Interest profile, such as "Cycling" or "Open source". Every Item belongs to one, and the paper groups Items under small Topic headers.
+
+**Must-know**: the 2–3 biggest stories in the reader's country and the world that day, picked on breadth of coverage whatever the Interest profile says. They open the paper, and learning never changes how they are chosen.
+
+**Feed line**: one of the three lines that open a Paper, above the Must-know items: the day's weather, the electricity spot price, and the Markets strip (OMX Helsinki 25, S&P 500, Nasdaq, STOXX 600 and EUR/USD at the previous close). Its figures come from a **Feed**, a free data source, and never from Claude. A Feed that fails leaves its line out and says so; it never stops the Paper.
+
+**Item**: one story in a Paper: headline, source name, a 2–3 sentence summary, one line on why it matters, and the link to the article. Its link must be one the run actually found or fetched, or the Item is dropped.
+
+**Hot**: widely discussed by practitioners in the last day: covered by several independent outlets, or high on Hacker News, lobste.rs and the relevant subreddits, rather than a press release.
+
+**Update**: an Item that continues a story from an earlier Paper, there only because the story moved on. It says what changed and links to the earlier Item. Claude sees the last week's Items to judge what is new.
+
+**Archive**: the earlier Papers, listed by date. Each opens as it was.
+
+**Feedback**: what the reader tells the paper: 👍 or 👎 on an Item, the links they open, and Notes. Only the owner's Feedback counts.
+
+**Note**: free text the owner leaves on a Paper to steer the next ones ("more local news, less funding rounds").
+
+**Revision**: the weekly change Claude makes to the Interest profile from the week's Feedback, Must-know aside, with a short reason. Monday's Paper opens with that reason as "Your profile this week".
+
+**Profile log**: every change to the Interest profile: the seed import, each Revision and each edit by the owner, with who made it and why.
+
+**Engine**: what the app asks to make a Paper. The default runs Claude Code headless (`claude -p`) with web search and web fetch as its only tools.
+
+**Run**: one Engine call that makes a Paper. A Run that fails, or that has too few Items left after the link check, makes no Paper.
+
+**Dry-run**: a real Run whose Paper is printed and not saved.
