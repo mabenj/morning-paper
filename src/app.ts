@@ -186,8 +186,14 @@ export function createApp(deps: AppDeps) {
 
   return {
     async fetch(request: Request): Promise<Response> {
-      const { pathname } = new URL(request.url);
+      const url = new URL(request.url);
+      const { pathname } = url;
       const user = request.headers.get("remote-user") || null;
+      // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
+      const origin = request.headers.get("origin");
+      if (request.method === "POST" && origin !== null && URL.parse(origin)?.host !== url.host) {
+        return new Response("Cross-site post refused.", { status: 403 });
+      }
       const isOwner = deps.owner !== null && user === deps.owner;
 
       if (request.method === "GET" && pathname === "/") {

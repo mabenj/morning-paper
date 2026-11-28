@@ -102,11 +102,22 @@ function noteBox(paperId: number, notes: string[]) {
 <button>Save Note</button></form></section>`;
 }
 
+/** Taps save in the background and light the button, so the page keeps its place. Without JS the forms post as usual. */
+const VOTE_SCRIPT = `<script>
+document.addEventListener("submit", async (event) => {
+  const form = event.target, tapped = event.submitter;
+  if (!form.classList.contains("vote") || !tapped) return;
+  event.preventDefault();
+  const response = await fetch(form.action, { method: "POST", body: new URLSearchParams({ vote: tapped.value }) });
+  if (response.ok) for (const button of form.querySelectorAll("button")) button.setAttribute("aria-pressed", button === tapped);
+});
+</script>`;
+
 export function renderPaper(paper: PaperView | null, owner: OwnerView = null) {
   const body = paper
     ? `<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
 ${sections(paper, owner)}
-${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) : ""}
+${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT : ""}
 <footer><p>${esc(cost(paper.costUsd))}</p></footer>`
     : `<header><h1>Morning paper</h1></header><p>No paper today.</p>`;
   return `<!doctype html>

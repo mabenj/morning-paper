@@ -52,6 +52,7 @@ test("another Household member reads the same paper with no 👍/👎", async ()
     expect(html).not.toContain("👍");
     expect(html).not.toContain("👎");
     expect(paths(html, /\/vote$/)).toEqual([]);
+    expect(html).not.toContain("<script");
   }
 });
 
@@ -148,5 +149,37 @@ test("another Household member gets no Note box, and a Note from them is refused
 
   expect((await post(app, form!, { note: "More cycling." }, PARTNER)).status).toBe(403);
   expect(plain((await page(app, "/", OWNER)).html)).not.toContain("More cycling.");
+  expect(app.feedback()).toEqual([]);
+});
+
+test("a tap sent by the page's script gets a bare answer instead of a page reload, and still records", async () => {
+  const { app } = await madePaper();
+  const form = await firstVoteForm(app);
+
+  const response = await app.fetch(
+    new Request(`http://paper.test${form}`, {
+      method: "POST",
+      headers: { "remote-user": OWNER, origin: "https://paper.test" },
+      body: new URLSearchParams({ vote: "up" }),
+    }),
+  );
+
+  expect(response.status).toBe(204);
+  expect(await firstItemVote(app)).toEqual({ up: true, down: false });
+});
+
+test("a vote posted from another site is refused", async () => {
+  const { app } = await madePaper();
+  const form = await firstVoteForm(app);
+
+  const response = await app.fetch(
+    new Request(`http://paper.test${form}`, {
+      method: "POST",
+      headers: { "remote-user": OWNER, origin: "https://elsewhere.example" },
+      body: new URLSearchParams({ vote: "up" }),
+    }),
+  );
+
+  expect(response.status).toBe(403);
   expect(app.feedback()).toEqual([]);
 });
