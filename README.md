@@ -45,7 +45,7 @@ Topics, roughly in order of interest:
 |---|---|---|
 | `MORNING_PAPER_DB` | `data/morning-paper.sqlite` | The SQLite database |
 | `MORNING_PAPER_SEED` | `data/seed-profile.txt` | Seed Interest profile, read only while the database has none |
-| `MORNING_PAPER_TOKEN_FILE` | `data/claude-token` | A `claude setup-token` token, passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. The login page writes it (mode 0600) and the date it was made to `<file>.made`. If the file is missing, Claude Code uses its own login. |
+| `MORNING_PAPER_TOKEN_FILE` | `data/claude-token` | A `claude setup-token` token, passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. The login page writes it (mode 0600) and the date it was made to `<file>.made`. If the file is missing, `claude -p` falls back to Claude Code's own login, if it has one, but `check-login` only knows the token file and exits 3 (`No Claude login yet`). |
 | `MORNING_PAPER_URL` | none | The address readers open the app at, such as `https://news.example`. The jobs' messages link the login page under it. Unset, they print the bare path `/claude-login`. |
 | `MORNING_PAPER_OWNER` | none | The owner's Sign-in name. Only this reader gets 👍/👎 and the Note box, and only their Feedback is recorded. Unset, nobody's is. |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where `serve` listens |
