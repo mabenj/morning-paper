@@ -1,7 +1,7 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
-import type { Item } from "./app";
+import type { PaperItem } from "./app";
 
-export type PaperView = { date: string; madeAt: string; costUsd: number | null; items: Item[] };
+export type PaperView = { date: string; madeAt: string; costUsd: number | null; items: PaperItem[] };
 
 const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -23,11 +23,26 @@ article h3 a { color: inherit; text-decoration: none; }
 .summary { margin: 0 0 0.4rem; }
 .why { margin: 0 0 0.4rem; font-style: italic; }
 .more a { color: var(--link); font: 0.85rem/1.3 system-ui, sans-serif; }
+.update { margin: 0 0 0.3rem; color: var(--muted); font: 0.8rem/1.3 system-ui, sans-serif; }
+.update strong { color: var(--ink); text-transform: uppercase; letter-spacing: 0.06em; }
+.update a { color: var(--link); }
 `;
 
-function item(item: Item) {
-  return `<article>
-  <h3><a href="${esc(item.url)}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>
+/** "2026-03-13/2" → the earlier paper's date and the item's anchor on it. */
+const earlier = (id: string) => {
+  const [date, n] = id.split("/");
+  return { date, href: `/archive/${date}#item-${n}` };
+};
+
+function update(item: PaperItem) {
+  if (!item.update) return "";
+  const { date, href } = earlier(item.update.id);
+  return `\n  <p class="update"><strong>Update</strong> to <a href="${esc(href)}">${esc(item.update.headline)}</a> (${esc(shortDate(date))})</p>`;
+}
+
+function item(item: PaperItem, n: number) {
+  return `<article id="item-${n}">
+  <h3><a href="${esc(item.url)}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>${update(item)}
   <p class="source">${esc(item.source)}</p>
   <p class="summary">${esc(item.summary)}</p>
   <p class="why">Why it matters: ${esc(item.whyItMatters)}</p>
@@ -36,17 +51,19 @@ function item(item: Item) {
 }
 
 /** Must-know items, then the rest by Topic, Topics in the order Claude first used them. */
-function grouped(items: Item[]) {
-  const byTopic = new Map<string, Item[]>();
+function grouped<T extends { mustKnow: boolean; topic: string }>(items: T[]) {
+  const byTopic = new Map<string, T[]>();
   for (const i of items) if (!i.mustKnow) byTopic.set(i.topic, [...(byTopic.get(i.topic) ?? []), i]);
   return { mustKnow: items.filter((i) => i.mustKnow), byTopic };
 }
 
-function sections(items: Item[]) {
-  const { mustKnow, byTopic } = grouped(items);
+/** The sections of the page; each item keeps its place in the paper (1, 2, …) as its anchor. */
+function sections(items: PaperItem[]) {
+  const { mustKnow, byTopic } = grouped(items.map((it, i) => ({ ...it, n: i + 1 })));
+  const list = (group: (PaperItem & { n: number })[]) => group.map((it) => item(it, it.n)).join("\n");
   return [
-    mustKnow.length ? `<section><h2>Must-know</h2>${mustKnow.map(item).join("\n")}</section>` : "",
-    ...[...byTopic].map(([topic, list]) => `<section><h2>${esc(topic)}</h2>${list.map(item).join("\n")}</section>`),
+    mustKnow.length ? `<section><h2>Must-know</h2>${list(mustKnow)}</section>` : "",
+    ...[...byTopic].map(([topic, group]) => `<section><h2>${esc(topic)}</h2>${list(group)}</section>`),
   ].join("\n");
 }
 
@@ -55,13 +72,17 @@ const longDate = (date: string) =>
     .toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
     .replace(",", "");
 
+const shortDate = (date: string) =>
+  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).replace(",", "");
+
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
 /** The paper as plain text, for the dry-run. */
 export function paperText(paper: PaperView) {
-  const block = (i: Item) => `* ${i.headline} (${i.source})\n  ${i.summary}\n  Why it matters: ${i.whyItMatters}\n  ${i.url}`;
+  const block = (i: PaperItem) =>
+    `* ${i.headline} (${i.source})${i.update ? `\n  Update to: ${i.update.headline} (${i.update.id})` : ""}\n  ${i.summary}\n  Why it matters: ${i.whyItMatters}\n  ${i.url}`;
   const { mustKnow, byTopic } = grouped(paper.items);
-  const groups: [string, Item[]][] = [["Must-know", mustKnow], ...byTopic];
+  const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
   return [
     `Morning paper, ${longDate(paper.date)}`,
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),

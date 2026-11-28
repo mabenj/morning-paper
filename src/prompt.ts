@@ -10,7 +10,7 @@ export const ITEM_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["headline", "source", "url", "topic", "mustKnow", "summary", "whyItMatters"],
+        required: ["headline", "source", "url", "topic", "mustKnow", "summary", "whyItMatters", "updateOf"],
         properties: {
           headline: { type: "string" },
           source: { type: "string", description: "Outlet name" },
@@ -19,6 +19,10 @@ export const ITEM_SCHEMA = {
           mustKnow: { type: "boolean" },
           summary: { type: "string", description: "2-3 sentences in English" },
           whyItMatters: { type: "string", description: "One line" },
+          updateOf: {
+            type: ["string", "null"],
+            description: "For an Update, the id of the earlier item from recent-stories; null otherwise",
+          },
         },
       },
     },

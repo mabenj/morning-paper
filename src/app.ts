@@ -31,7 +31,11 @@ export type Item = {
   mustKnow: boolean;
   summary: string;
   whyItMatters: string;
+  /** Claude's answer only: the id of the earlier item this is an Update of. */
+  updateOf?: string | null;
 };
+/** An Item as the paper keeps it; `update` is the earlier item it continues, when it's an Update. */
+export type PaperItem = Omit<Item, "updateOf"> & { update: { id: string; headline: string } | null };
 
 /** Fewer items than this, after the link check, is no paper: a slow day still has four stories worth reading. */
 const MIN_ITEMS = 4;
@@ -57,6 +61,12 @@ function migrate(db: Database) {
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER NOT NULL,
     headline TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, topic TEXT NOT NULL,
     must_know INTEGER NOT NULL, summary TEXT NOT NULL, why TEXT NOT NULL)`);
+  // Added after the first papers: the earlier item an Update continues, its headline kept so the paper reads as it was.
+  const columns = (db.query("PRAGMA table_info(items)").all() as { name: string }[]).map((c) => c.name);
+  if (!columns.includes("update_of")) {
+    db.run("ALTER TABLE items ADD COLUMN update_of TEXT");
+    db.run("ALTER TABLE items ADD COLUMN update_headline TEXT");
+  }
 }
 
 /** The paper's date: the local calendar day of `now`. */
@@ -87,7 +97,13 @@ export function createApp(deps: AppDeps) {
     if (kept.length < MIN_ITEMS) {
       throw new PaperFailed(`only ${kept.length} item${kept.length === 1 ? "" : "s"} passed the link check, ${MIN_ITEMS} are needed.`);
     }
-    return { paper: { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept }, run };
+    const byId = new Map(recent.map((story) => [story.id, story]));
+    const items = kept.map(({ updateOf, ...item }): PaperItem => {
+      const earlier = updateOf ? byId.get(updateOf) : undefined;
+      if (updateOf && !earlier) deps.print(`Not an Update: ${item.headline} names ${updateOf}, which no recent paper has.`);
+      return { ...item, update: earlier ? { id: earlier.id, headline: earlier.headline } : null };
+    });
+    return { paper: { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items }, run };
   }
 
   function save(paper: PaperView) {
@@ -96,10 +112,14 @@ export function createApp(deps: AppDeps) {
         .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
         .get(paper.date, paper.madeAt, paper.costUsd) as { id: number };
       const insert = db.query(
-        "INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why, update_of, update_headline)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       paper.items.forEach((item, i) =>
-        insert.run(id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters),
+        insert.run(
+          id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters,
+          item.update?.id ?? null, item.update?.headline ?? null,
+        ),
       );
     })();
   }
@@ -123,11 +143,19 @@ export function createApp(deps: AppDeps) {
     if (!paper) return null;
     const items = db
       .query(
-        `SELECT headline, source, url, topic, must_know AS mustKnow, summary, why AS whyItMatters
+        `SELECT headline, source, url, topic, must_know AS mustKnow, summary, why AS whyItMatters,
+           update_of AS updateOf, update_headline AS updateHeadline
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
-      .all(paper.id) as (Item & { mustKnow: number })[];
-    return { ...paper, items: items.map((item) => ({ ...item, mustKnow: item.mustKnow === 1 })) };
+      .all(paper.id) as (Item & { mustKnow: number; updateOf: string | null; updateHeadline: string | null })[];
+    return {
+      ...paper,
+      items: items.map(({ updateOf, updateHeadline, ...item }) => ({
+        ...item,
+        mustKnow: item.mustKnow === 1,
+        update: updateOf ? { id: updateOf, headline: updateHeadline ?? "" } : null,
+      })),
+    };
   }
 
   return {

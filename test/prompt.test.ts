@@ -23,6 +23,6 @@ test("Claude is asked for items of a fixed shape", async () => {
 
   const [{ schema }] = requests as unknown as { schema: { properties: { items: { items: { required: string[] } } } } }[];
   expect(schema.properties.items.items.required.sort()).toEqual(
-    ["headline", "mustKnow", "source", "summary", "topic", "url", "whyItMatters"],
+    ["headline", "mustKnow", "source", "summary", "topic", "updateOf", "url", "whyItMatters"],
   );
 });
