@@ -3,6 +3,7 @@ import type { Database } from "bun:sqlite";
 import { paperText, renderPaper, type PaperView } from "./page";
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt } from "./prompt";
+import { readFeeds, type FeedLines } from "./feeds";
 
 export type EngineRequest = { prompt: string; schema: object };
 export type EngineRun = {
@@ -23,6 +24,11 @@ export type Allowance = { fiveHour: number; week: number };
 /** The seam to Claude: one run of a prompt with a JSON schema for the answer. */
 export type Engine = { run(request: EngineRequest): Promise<EngineRun> };
 
+/** Where the weather line is for. */
+export type Place = { name: string; lat: number; lon: number };
+/** The seam to the data feeds: plain HTTP GETs to their sources, and the place for the weather. */
+export type Feeds = { place: Place | null; get(url: string): Promise<Response> };
+
 export type Item = {
   headline: string;
   source: string;
@@ -42,6 +48,7 @@ export class PaperFailed extends Error {}
 export type AppDeps = {
   db: Database;
   engine: Engine;
+  feeds: Feeds;
   now: () => Date;
   /** The seed Interest profile, imported only while the app has none. */
   seedProfile: string | null;
@@ -57,6 +64,8 @@ function migrate(db: Database) {
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER NOT NULL,
     headline TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, topic TEXT NOT NULL,
     must_know INTEGER NOT NULL, summary TEXT NOT NULL, why TEXT NOT NULL)`);
+  db.run(`CREATE TABLE IF NOT EXISTS feed_lines (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id), json TEXT NOT NULL)`);
 }
 
 /** The paper's date: the local calendar day of `now`. */
@@ -79,14 +88,18 @@ export function createApp(deps: AppDeps) {
     const now = deps.now();
     const text = profile();
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
-    const run = await deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA });
+    const [run, feeds] = await Promise.all([
+      deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA }),
+      readFeeds(deps.feeds, now),
+    ]);
+    for (const problem of feeds.problems) deps.print(problem);
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
     for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);
     if (kept.length < MIN_ITEMS) {
       throw new PaperFailed(`only ${kept.length} item${kept.length === 1 ? "" : "s"} passed the link check, ${MIN_ITEMS} are needed.`);
     }
-    return { paper: { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items: kept }, run };
+    return { paper: { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines: feeds.lines, items: kept }, run };
   }
 
   function save(paper: PaperView) {
@@ -100,6 +113,7 @@ export function createApp(deps: AppDeps) {
       paper.items.forEach((item, i) =>
         insert.run(id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters),
       );
+      if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify(paper.lines));
     })();
   }
 
@@ -114,7 +128,12 @@ export function createApp(deps: AppDeps) {
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
       .all(paper.id) as (Item & { mustKnow: number })[];
-    return { ...paper, items: items.map((item) => ({ ...item, mustKnow: item.mustKnow === 1 })) };
+    const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
+    return {
+      ...paper,
+      lines: lines ? (JSON.parse(lines.json) as FeedLines) : null,
+      items: items.map((item) => ({ ...item, mustKnow: item.mustKnow === 1 })),
+    };
   }
 
   return {

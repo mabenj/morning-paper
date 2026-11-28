@@ -1,7 +1,9 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
 import type { Item } from "./app";
+import type { FeedLines } from "./feeds";
 
-export type PaperView = { date: string; madeAt: string; costUsd: number | null; items: Item[] };
+/** `lines` is null for a paper made before it had opening lines. */
+export type PaperView = { date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: Item[] };
 
 const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -24,6 +26,26 @@ article h3 a { color: inherit; text-decoration: none; }
 .why { margin: 0 0 0.4rem; font-style: italic; }
 .more a { color: var(--link); font: 0.85rem/1.3 system-ui, sans-serif; }
 `;
+
+const FAILED: Record<keyof FeedLines, string> = {
+  weather: "Weather: no forecast this morning.",
+  spot: "Spot price: no prices this morning.",
+  markets: "Markets: no figures this morning.",
+};
+
+/** The opening lines, each as its feed gave it, or one short line saying it failed. */
+const lineTexts = (lines: FeedLines) =>
+  (Object.keys(FAILED) as (keyof FeedLines)[]).map((key) => lines[key]?.text ?? FAILED[key]);
+
+function openingLines(lines: FeedLines | null) {
+  if (!lines) return "";
+  return `<section class="lines">${lineTexts(lines).map((t) => `<p>${esc(t)}</p>`).join("\n")}</section>`;
+}
+
+const credits = (lines: FeedLines | null) => {
+  const all = lines ? Object.values(lines).flatMap((line) => line?.credits ?? []) : [];
+  return all.length ? `Data: ${all.join(" · ")}` : "";
+};
 
 function item(item: Item) {
   return `<article>
@@ -71,8 +93,9 @@ export function paperText(paper: PaperView) {
 export function renderPaper(paper: PaperView | null) {
   const body = paper
     ? `<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
+${openingLines(paper.lines)}
 ${sections(paper.items)}
-<footer><p>${esc(cost(paper.costUsd))}</p></footer>`
+<footer><p>${esc(credits(paper.lines))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`
     : `<header><h1>Morning paper</h1></header><p>No paper today.</p>`;
   return `<!doctype html>
 <html lang="en">
