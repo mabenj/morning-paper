@@ -3,7 +3,7 @@ import type { PaperItem, ProfileChange, Vote } from "./app";
 import type { FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
 
-/** `lines` is null for a paper made before it had opening lines. */
+/** `lines` is null for a paper made before it had Feed lines. */
 export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[] };
 /** What the owner sees on top of the paper. Null for every other reader. */
 export type OwnerView = {
@@ -74,11 +74,11 @@ const FAILED: Record<keyof FeedLines, string> = {
   markets: "Markets: no figures this morning.",
 };
 
-/** The opening lines, each as its feed gave it, or one short line saying it failed. */
+/** The Feed lines, each as its Feed gave it, or one short line saying it failed. */
 const lineTexts = (lines: FeedLines) =>
   (Object.keys(FAILED) as (keyof FeedLines)[]).map((key) => lines[key]?.text ?? FAILED[key]);
 
-function openingLines(lines: FeedLines | null) {
+function feedLines(lines: FeedLines | null) {
   if (!lines) return "";
   return `<section class="lines">${lineTexts(lines).map((t) => `<p>${esc(t)}</p>`).join("\n")}</section>`;
 }
@@ -194,7 +194,7 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
     ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
     : "";
   return page(`<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
-${thisWeek}${openingLines(paper.lines)}
+${thisWeek}${feedLines(paper.lines)}
 ${sections(paper.items, { paperId: paper.id, owner })}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
 <footer><p>${esc(credits(paper.lines))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);

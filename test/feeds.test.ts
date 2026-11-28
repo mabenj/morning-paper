@@ -137,7 +137,7 @@ test("no feed figure reaches Claude", async () => {
   for (const figure of ["6,059.73", "6059.73", "1.0957", "18.82", "7.31", "c/kWh", "°C", "Northfield"]) expect(prompt).not.toContain(figure);
 });
 
-test("the dry-run prints the opening lines with the paper", async () => {
+test("the dry-run prints the Feed lines with the paper", async () => {
   const { app, output } = build({ feeds: recordedFeeds().feeds, now: FEEDS_MORNING });
 
   expect(await app.job("dry-run")).toBe(0);

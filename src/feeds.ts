@@ -1,11 +1,11 @@
-// The data feeds behind the paper's opening lines: weather, spot price and the Markets strip.
+// The data feeds behind the paper's Feed lines: weather, spot price and the Markets strip.
 // Figures go from the source's response to the line unchanged, apart from rounding for display,
 // and never pass through Claude. Each feed tries its primary source, then its backup.
 import type { Feeds } from "./app";
 
-/** One opening line, and the credit its source asks for. */
+/** One Feed line, and the credit its source asks for. */
 export type FeedLine = { text: string; credits: string[] };
-/** The opening lines; null is a feed that failed. */
+/** The Feed lines; null is a Feed that failed. */
 export type FeedLines = { weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null };
 
 /** A source that fails throws; the message says why. `credit` is how the paper credits it. */
