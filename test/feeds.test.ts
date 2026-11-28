@@ -46,3 +46,31 @@ test("the footer credits the sources the lines came from", async () => {
       "indices from Yahoo Finance · EUR/USD from the European Central Bank's euro reference rate",
   );
 });
+
+test.each([
+  {
+    down: "opendata.fmi.fi",
+    line: "Northfield today: 1…5 °C, cloudy, dry, wind up to 7 m/s.",
+    credit: "weather from MET Norway (CC BY 4.0)",
+  },
+  {
+    down: "sahkotin.fi",
+    line: "Spot price today: 7.31–18.82 c/kWh incl. VAT, average 12.68, dearest 01–02 and 17–20.",
+    credit: "spot price from Nord Pool via spot-hinta.fi",
+  },
+  {
+    down: "query1.finance.yahoo.com",
+    line: "OMX Helsinki 25 6,059.73 +1.08% · S&P 500 7,297.49 +1.60% · Nasdaq 24,129.50 +2.31% · STOXX 600 643.85 +1.08%",
+    credit: "indices from CNBC",
+  },
+  {
+    down: "data-api.ecb.europa.eu",
+    line: "STOXX 600 643.85 +1.08% · EUR/USD 1.0972 +0.02%",
+    credit: "EUR/USD from Yahoo Finance",
+  },
+])("when $down is down, the line comes from its backup and credits it", async ({ down, line, credit }) => {
+  const { text } = await paperWith(recordedFeeds({ down: [down] }).feeds);
+
+  expect(text).toContain(line);
+  expect(text).toContain(credit);
+});

@@ -105,6 +105,35 @@ async function fmiWeather(feeds: Feeds, lat: number, lon: number, day: Date): Pr
   return summarise(hours.filter((h) => inDay(day)(h.time)), (s) => !["clear", "partly cloudy", "cloudy", "haze", "fog"].includes(s));
 }
 
+type MetNoStep = {
+  time: string;
+  data: {
+    instant: { details: { air_temperature: number; wind_speed: number } };
+    next_1_hours?: { summary: { symbol_code: string }; details: { precipitation_amount?: number } };
+  };
+};
+
+/** MET Norway's symbol codes, such as `lightrainshowers_day`, as words. */
+const metNoWords = (code: string) =>
+  code
+    .replace(/_(day|night|polartwilight)$/, "")
+    .replace(/(light|heavy|rain|sleet|snow|showers|and|thunder|partly|clear)(?=[a-z])/g, "$1 ")
+    .replace("clear sky", "clear");
+
+async function metNoWeather(feeds: Feeds, lat: number, lon: number, day: Date): Promise<Weather> {
+  const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`;
+  const steps = (await json(feeds, url)).properties.timeseries as MetNoStep[];
+  const hours = steps.flatMap(({ time, data }): Hour[] =>
+    data.next_1_hours
+      ? [{
+          time: new Date(time), temp: data.instant.details.air_temperature, wind: data.instant.details.wind_speed, gust: null,
+          precip: data.next_1_hours.details.precipitation_amount ?? 0, symbol: metNoWords(data.next_1_hours.summary.symbol_code),
+        }]
+      : [],
+  );
+  return summarise(hours.filter((h) => inDay(day)(h.time)), (s) => /rain|sleet|snow|showers|thunder/.test(s));
+}
+
 function weatherLine(place: string, w: Weather) {
   const precip = Math.round(w.precipMm * 10) / 10;
   return [
@@ -128,6 +157,11 @@ async function sahkotin(feeds: Feeds, day: Date): Promise<Slot[]> {
   const end = at(new Date(day.getFullYear(), day.getMonth(), day.getDate() + 1), 0).toISOString();
   const body = await json(feeds, `https://sahkotin.fi/prices?quarter&fix&vat&start=${start}&end=${end}`);
   return (body.prices as { date: string; value: number }[]).map((p) => ({ start: new Date(p.date), cents: p.value }));
+}
+
+async function spotHinta(feeds: Feeds): Promise<Slot[]> {
+  const rows = (await json(feeds, "https://api.spot-hinta.fi/Today")) as { DateTime: string; PriceWithTax: number }[];
+  return rows.map((r) => ({ start: new Date(r.DateTime), cents: r.PriceWithTax * 100 }));
 }
 
 function spotLine(slots: Slot[]) {
@@ -217,6 +251,28 @@ async function yahooIndices(feeds: Feeds, now: Date): Promise<Figure[]> {
   });
 }
 
+type CnbcQuote = { symbol: string; last: string; change_pct: string; last_time: string };
+
+/** CNBC gives the close and its change as display text, used as given. */
+async function cnbcIndices(feeds: Feeds): Promise<Figure[]> {
+  const url =
+    "https://quote.cnbc.com/quote-html-webservice/restQuote/symbolType/symbol" +
+    `?symbols=${encodeURIComponent(INDICES.map((i) => i.cnbc).join("|"))}` +
+    "&requestMethod=itv&noform=1&partnerId=2&fund=1&exthrs=1&output=json&events=1";
+  const quotes = (await json(feeds, url)).FormattedQuoteResult.FormattedQuote as CnbcQuote[];
+  return INDICES.map(({ name, cnbc }) => {
+    const quote = quotes.find((q) => q.symbol === cnbc);
+    if (!quote?.last || !quote.change_pct || !quote.last_time) throw new Error(`no quote for ${cnbc}`);
+    return { name, value: quote.last, change: quote.change_pct === "UNCH" ? "+0.00%" : quote.change_pct, date: quote.last_time.slice(0, 10) };
+  });
+}
+
+async function yahooEurUsd(feeds: Feeds, now: Date): Promise<Figure> {
+  const close = (await yahooCloses(feeds, ["EURUSD=X"], now)).get("EURUSD=X");
+  if (!close) throw new Error("no close for EURUSD=X");
+  return { name: "EUR/USD", value: close.last.toFixed(4), change: percent(close.last, close.before), date: close.date };
+}
+
 async function ecbEurUsd(feeds: Feeds): Promise<Figure> {
   const csv = await text(feeds, "https://data-api.ecb.europa.eu/service/data/EXR/D.USD.EUR.SP00.A?lastNObservations=2&detail=dataonly&format=csvdata");
   const [header, ...rows] = csv.trim().split(/\r?\n/).map((line) => line.split(","));
@@ -255,7 +311,10 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
       return null;
     }
     const got = await firstOf(
-      [{ name: "FMI", credit: "weather from the Finnish Meteorological Institute (CC BY 4.0)", read: () => fmiWeather(feeds, place.lat, place.lon, now) }],
+      [
+        { name: "FMI", credit: "weather from the Finnish Meteorological Institute (CC BY 4.0)", read: () => fmiWeather(feeds, place.lat, place.lon, now) },
+        { name: "MET Norway", credit: "weather from MET Norway (CC BY 4.0)", read: () => metNoWeather(feeds, place.lat, place.lon, now) },
+      ],
       problems, "Weather",
     );
     return got && { text: weatherLine(place.name, got.value), credits: [got.credit] };
@@ -263,7 +322,10 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
 
   const spot = async (): Promise<FeedLine | null> => {
     const got = await firstOf(
-      [{ name: "sahkotin.fi", credit: "spot price from Nord Pool via sahkotin.fi", read: async () => spotLine(await sahkotin(feeds, now)) }],
+      [
+        { name: "sahkotin.fi", credit: "spot price from Nord Pool via sahkotin.fi", read: async () => spotLine(await sahkotin(feeds, now)) },
+        { name: "spot-hinta.fi", credit: "spot price from Nord Pool via spot-hinta.fi", read: async () => spotLine(await spotHinta(feeds)) },
+      ],
       problems, "Spot price",
     );
     return got && { text: got.value, credits: [got.credit] };
@@ -271,9 +333,18 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
 
   const markets = async (): Promise<FeedLine | null> => {
     const [indices, eurusd] = await Promise.all([
-      firstOf([{ name: "Yahoo Finance", credit: "indices from Yahoo Finance", read: () => yahooIndices(feeds, now) }], problems, "Indices"),
       firstOf(
-        [{ name: "ECB", credit: "EUR/USD from the European Central Bank's euro reference rate", read: () => ecbEurUsd(feeds) }],
+        [
+          { name: "Yahoo Finance", credit: "indices from Yahoo Finance", read: () => yahooIndices(feeds, now) },
+          { name: "CNBC", credit: "indices from CNBC", read: () => cnbcIndices(feeds) },
+        ],
+        problems, "Indices",
+      ),
+      firstOf(
+        [
+          { name: "ECB", credit: "EUR/USD from the European Central Bank's euro reference rate", read: () => ecbEurUsd(feeds) },
+          { name: "Yahoo Finance", credit: "EUR/USD from Yahoo Finance", read: () => yahooEurUsd(feeds, now) },
+        ],
         problems, "EUR/USD",
       ),
     ]);
