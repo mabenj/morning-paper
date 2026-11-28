@@ -3,7 +3,7 @@ import type { Item, Vote } from "./app";
 
 export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; items: Item[] };
 /** What the owner sees on top of the paper. Null for every other reader. */
-export type OwnerView = { votes: Map<number, Vote> } | null;
+export type OwnerView = { votes: Map<number, Vote>; notes: string[] } | null;
 
 const esc = (text: string) =>
   text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
@@ -28,6 +28,10 @@ article h3 a { color: inherit; text-decoration: none; }
 .vote { display: flex; gap: 0.75rem; margin: 0.6rem 0 0; }
 .vote button { min-width: 3.5rem; min-height: 2.75rem; border: 1px solid var(--rule); border-radius: 0.5rem;
   background: transparent; font-size: 1.3rem; cursor: pointer; }
+.note textarea { width: 100%; min-height: 5rem; padding: 0.5rem; font: inherit; color: inherit;
+  background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
+.note button { margin-top: 0.5rem; min-height: 2.75rem; padding: 0 1.25rem; font: 1rem system-ui, sans-serif; cursor: pointer; }
+.note li { margin: 0.25rem 0; }
 .vote button[aria-pressed="true"] { border-color: var(--link); background: color-mix(in srgb, var(--link) 18%, transparent); }
 `;
 
@@ -89,10 +93,20 @@ export function paperText(paper: PaperView) {
   ].join("\n");
 }
 
+/** The owner's Note box: free text that steers the next papers. */
+function noteBox(paperId: number, notes: string[]) {
+  const saved = notes.length ? `<p>Your Notes on this paper:</p><ul>${notes.map((n) => `<li>${esc(n)}</li>`).join("")}</ul>` : "";
+  return `<section class="note" id="note"><h2>Note</h2>
+<p>Tell the next papers what you want more or less of.</p>${saved}
+<form method="post" action="/papers/${paperId}/note"><textarea name="note" aria-label="Note" placeholder="More local news, less funding rounds"></textarea>
+<button>Save Note</button></form></section>`;
+}
+
 export function renderPaper(paper: PaperView | null, owner: OwnerView = null) {
   const body = paper
     ? `<header><h1>Morning paper</h1><p>${esc(longDate(paper.date))}</p></header>
 ${sections(paper, owner)}
+${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) : ""}
 <footer><p>${esc(cost(paper.costUsd))}</p></footer>`
     : `<header><h1>Morning paper</h1></header><p>No paper today.</p>`;
   return `<!doctype html>

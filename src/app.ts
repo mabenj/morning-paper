@@ -144,6 +144,11 @@ export function createApp(deps: AppDeps) {
     return new Map(rows.map((row) => [row.position, row.kind]));
   }
 
+  function notesOn(paperId: number) {
+    return (db.query("SELECT text FROM feedback WHERE kind = 'note' AND paper_id = ? ORDER BY id").all(paperId) as { text: string }[])
+      .map((row) => row.text);
+  }
+
   function storedItem(paperId: number, position: number) {
     return db.query("SELECT url FROM items WHERE paper_id = ? AND position = ?").get(paperId, position) as { url: string } | null;
   }
@@ -176,7 +181,7 @@ export function createApp(deps: AppDeps) {
 
       if (request.method === "GET" && pathname === "/") {
         const paper = todaysPaper();
-        const reader = isOwner && paper ? { votes: votes(paper.id) } : null;
+        const reader = isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id) } : null;
         return new Response(renderPaper(paper, reader), { headers: { "content-type": "text/html; charset=utf-8" } });
       }
 
@@ -189,6 +194,16 @@ export function createApp(deps: AppDeps) {
         if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
         record(value, paperId, position, user!);
         return done(request, `/#item-${paperId}-${position}`);
+      }
+
+      const note = pathname.match(/^\/papers\/(\d+)\/note$/);
+      if (request.method === "POST" && note) {
+        const paperId = Number(note[1]);
+        if (!db.query("SELECT 1 FROM papers WHERE id = ?").get(paperId)) return new Response("Not found", { status: 404 });
+        if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
+        const text = String((await request.formData()).get("note") ?? "").trim();
+        if (text) record("note", paperId, null, user!, text);
+        return done(request, "/#note");
       }
 
       const open = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/open$/);

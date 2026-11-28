@@ -122,3 +122,31 @@ test("a link to anything but a stored item goes nowhere", async () => {
   }
   expect((await page(app, link!.replace(/items\/\d+/, "items/99"), OWNER)).status).toBe(404);
 });
+
+test("the owner's Note saves and shows on the paper", async () => {
+  const { app } = await madePaper();
+  const { html } = await page(app, "/", OWNER);
+  const [form] = paths(html, /\/note$/);
+  expect(html).toContain('<textarea name="note"');
+
+  const response = await post(app, form!, { note: "More local news, less funding rounds." }, OWNER);
+
+  expect(response.status).toBe(303);
+  expect(plain((await page(app, "/", OWNER)).html)).toContain("More local news, less funding rounds.");
+  expect(app.feedback()).toEqual([
+    expect.objectContaining({ kind: "note", who: OWNER, at: "2026-03-14T06:40:00.000Z", date: "2026-03-14", text: "More local news, less funding rounds." }),
+  ]);
+});
+
+test("another Household member gets no Note box, and a Note from them is refused", async () => {
+  const { app } = await madePaper();
+  const [form] = paths((await page(app, "/", OWNER)).html, /\/note$/);
+
+  const { html } = await page(app, "/", PARTNER);
+  expect(html).not.toContain("<textarea");
+  expect(paths(html, /\/note$/)).toEqual([]);
+
+  expect((await post(app, form!, { note: "More cycling." }, PARTNER)).status).toBe(403);
+  expect(plain((await page(app, "/", OWNER)).html)).not.toContain("More cycling.");
+  expect(app.feedback()).toEqual([]);
+});
