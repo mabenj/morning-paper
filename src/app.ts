@@ -1,6 +1,7 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
 import { renderPaper, type PaperView } from "./page";
+import { ITEM_SCHEMA, paperPrompt } from "./prompt";
 
 export type EngineRequest = { prompt: string; schema: object };
 export type EngineRun = {
@@ -28,6 +29,9 @@ export type Item = {
   whyItMatters: string;
 };
 
+/** A run that ended without a paper. */
+export class PaperFailed extends Error {}
+
 export type AppDeps = {
   db: Database;
   engine: Engine;
@@ -37,32 +41,9 @@ export type AppDeps = {
   print: (line: string) => void;
 };
 
-const SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["items"],
-  properties: {
-    items: {
-      type: "array",
-      items: {
-        type: "object",
-        additionalProperties: false,
-        required: ["headline", "source", "url", "topic", "mustKnow", "summary", "whyItMatters"],
-        properties: {
-          headline: { type: "string" },
-          source: { type: "string", description: "Outlet name" },
-          url: { type: "string", description: "Exact URL of the article, taken from a search result or a fetched page in this run" },
-          topic: { type: "string", description: "One of the Topics named in the Interest profile" },
-          mustKnow: { type: "boolean" },
-          summary: { type: "string", description: "2-3 sentences in English" },
-          whyItMatters: { type: "string", description: "One line" },
-        },
-      },
-    },
-  },
-};
-
 function migrate(db: Database) {
+  db.run(`CREATE TABLE IF NOT EXISTS profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, updated_at TEXT NOT NULL)`);
   db.run(`CREATE TABLE IF NOT EXISTS papers (
     id INTEGER PRIMARY KEY, date TEXT NOT NULL, made_at TEXT NOT NULL, cost_usd REAL)`);
   db.run(`CREATE TABLE IF NOT EXISTS items (
@@ -78,21 +59,36 @@ const dayOf = (now: Date) =>
 export function createApp(deps: AppDeps) {
   const { db } = deps;
   migrate(db);
+  if (deps.seedProfile?.trim() && !profile()) {
+    db.query("INSERT INTO profile (id, text, updated_at) VALUES (1, ?, ?)").run(deps.seedProfile, deps.now().toISOString());
+  }
 
+  function profile() {
+    return (db.query("SELECT text FROM profile WHERE id = 1").get() as { text: string } | null)?.text ?? null;
+  }
+
+  /** Asks the engine for today's paper. Throws PaperFailed when there's no paper to make. */
   async function makePaper() {
     const now = deps.now();
-    const run = await deps.engine.run({ prompt: "", schema: SCHEMA });
+    const text = profile();
+    if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
+    const run = await deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA });
     const items = (run.output as { items: Item[] }).items;
-    const paper = db
-      .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
-      .get(dayOf(now), now.toISOString(), run.costUsd) as { id: number };
-    const insert = db.query(
-      "INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-    );
-    items.forEach((item, i) =>
-      insert.run(paper.id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters),
-    );
-    return 0;
+    return { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items };
+  }
+
+  function save(paper: PaperView) {
+    db.transaction(() => {
+      const { id } = db
+        .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
+        .get(paper.date, paper.madeAt, paper.costUsd) as { id: number };
+      const insert = db.query(
+        "INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+      );
+      paper.items.forEach((item, i) =>
+        insert.run(id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters),
+      );
+    })();
   }
 
   function todaysPaper(): PaperView | null {
@@ -118,7 +114,16 @@ export function createApp(deps: AppDeps) {
 
     /** Runs a command; the result is the process exit code. */
     async job(name: "make-paper" | "dry-run"): Promise<number> {
-      return makePaper();
+      try {
+        const paper = await makePaper();
+        save(paper);
+        deps.print(`Made the paper for ${paper.date}: ${paper.items.length} items.`);
+        return 0;
+      } catch (error) {
+        if (!(error instanceof PaperFailed)) throw error;
+        deps.print(`No paper: ${error.message}`);
+        return 1;
+      }
     },
   };
 }
