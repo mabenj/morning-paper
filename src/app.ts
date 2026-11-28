@@ -101,6 +101,11 @@ export type FeedbackEvent = {
   mustKnow: boolean;
 };
 
+/** A feedback event as SQLite returns it: `mustKnow` is 0 or 1, or null when the item is gone. */
+type FeedbackRow = Omit<FeedbackEvent, "mustKnow"> & { mustKnow: number | null };
+/** An item as SQLite returns it: `mustKnow` is 0 or 1, and the Update's earlier item is in two columns. */
+type ItemRow = Omit<Item, "mustKnow" | "updateOf"> & { mustKnow: number; updateOf: string | null; updateHeadline: string | null };
+
 function migrate(db: Database) {
   db.run(`CREATE TABLE IF NOT EXISTS profile (
     id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, updated_at TEXT NOT NULL)`);
@@ -185,7 +190,7 @@ export function createApp(deps: AppDeps) {
       )
       .all(since)
       .map((row) => {
-        const event = row as FeedbackEvent & { mustKnow: number | null };
+        const event = row as FeedbackRow;
         return { ...event, mustKnow: event.mustKnow === 1 };
       });
   }
@@ -332,7 +337,7 @@ export function createApp(deps: AppDeps) {
            update_of AS updateOf, update_headline AS updateHeadline
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
-      .all(paper.id) as (Item & { mustKnow: number; updateOf: string | null; updateHeadline: string | null })[];
+      .all(paper.id) as ItemRow[];
     const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
     return {
       ...paper,
