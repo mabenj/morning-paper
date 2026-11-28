@@ -1,8 +1,9 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
-import { day, paperText, renderArchive, renderLogin, renderPaper, type PaperView } from "./page";
+import { day, paperText, renderArchive, renderLogin, renderPaper, renderProfile, type PaperView } from "./page";
 import { checkItems } from "./links";
-import { ITEM_SCHEMA, paperPrompt, type RecentStory } from "./prompt";
+import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, type RecentStory } from "./prompt";
+import { readFeeds, type FeedLines } from "./feeds";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 
 export type EngineRequest = { prompt: string; schema: object };
@@ -25,6 +26,11 @@ export type EngineRun = {
 export type Allowance = { fiveHour: number; week: number };
 /** The seam to Claude: one run of a prompt with a JSON schema for the answer. */
 export type Engine = { run(request: EngineRequest): Promise<EngineRun> };
+
+/** Where the weather line is for. */
+export type Place = { name: string; lat: number; lon: number };
+/** The seam to the data feeds: plain HTTP GETs to their sources, and the place for the weather. */
+export type Feeds = { place: Place | null; get(url: string): Promise<Response> };
 
 export type Item = {
   headline: string;
@@ -55,9 +61,12 @@ class LoginNeeded extends Error {}
 export const NO_PAPER = 1;
 export const NEEDS_LOGIN = 3;
 
+const WEEK_MS = 7 * 24 * 3600 * 1000;
+
 export type AppDeps = {
   db: Database;
   engine: Engine;
+  feeds: Feeds;
   now: () => Date;
   /** The seed Interest profile, imported only while the app has none. */
   seedProfile: string | null;
@@ -83,7 +92,8 @@ export type FeedbackEvent = {
   date: string;
   /** The Note's text; null for the other kinds. */
   text: string | null;
-  /** The item it was about; null for a Note. */
+  /** The item it was about, by its place in the paper (0-based); null for a Note. */
+  position: number | null;
   headline: string | null;
   topic: string | null;
   url: string | null;
@@ -109,7 +119,16 @@ function migrate(db: Database) {
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'open', 'note')),
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER, text TEXT,
     who TEXT NOT NULL, at TEXT NOT NULL, applied_at TEXT)`);
+  db.run(`CREATE TABLE IF NOT EXISTS feed_lines (
+    paper_id INTEGER PRIMARY KEY REFERENCES papers(id), json TEXT NOT NULL)`);
+  // Every change to the Interest profile, with the profile as it was after it.
+  db.run(`CREATE TABLE IF NOT EXISTS profile_log (
+    id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('seed', 'owner', 'revision')),
+    who TEXT, reason TEXT, text TEXT NOT NULL)`);
 }
+
+/** One change in the profile log: the seed import, an owner edit or a weekly revision. */
+export type ProfileChange = { at: string; kind: "seed" | "owner" | "revision"; who: string | null; reason: string | null; text: string };
 
 /** After a form post: a page load gets sent back to the page, the page's own script just gets an answer. */
 const done = (request: Request, back: string) =>
@@ -126,8 +145,72 @@ export function createApp(deps: AppDeps) {
   const loginLink = `${deps.baseUrl?.replace(/\/+$/, "") ?? ""}/claude-login`;
   const login = createLogin({ start: deps.login, tokenFile: deps.tokenFile, now: deps.now });
   migrate(db);
-  if (deps.seedProfile?.trim() && !profile()) {
-    db.query("INSERT INTO profile (id, text, updated_at) VALUES (1, ?, ?)").run(deps.seedProfile, deps.now().toISOString());
+  if (deps.seedProfile?.trim() && !profile()) setProfile({ kind: "seed", who: null, reason: null, text: deps.seedProfile });
+
+  /** Replaces the Interest profile and logs the change. */
+  function setProfile(change: Omit<ProfileChange, "at">) {
+    const at = deps.now().toISOString();
+    db.transaction(() => {
+      db.query("INSERT INTO profile (id, text, updated_at) VALUES (1, ?, ?) ON CONFLICT (id) DO UPDATE SET text = excluded.text, updated_at = excluded.updated_at")
+        .run(change.text, at);
+      db.query("INSERT INTO profile_log (at, kind, who, reason, text) VALUES (?, ?, ?, ?, ?)")
+        .run(at, change.kind, change.who, change.reason, change.text);
+    })();
+  }
+
+  /** The profile log, newest first. */
+  function profileLog() {
+    return db.query("SELECT at, kind, who, reason, text FROM profile_log ORDER BY id DESC").all() as ProfileChange[];
+  }
+
+  /** The reason of the weekly revision a Monday paper opens with: the latest one in the week before the paper was made. */
+  function thisWeek(paper: PaperView) {
+    if (new Date(`${paper.date}T12:00:00Z`).getUTCDay() !== 1) return null;
+    const from = new Date(new Date(paper.madeAt).getTime() - WEEK_MS).toISOString();
+    const row = db
+      .query("SELECT reason FROM profile_log WHERE kind = 'revision' AND at > ? AND at <= ? ORDER BY id DESC LIMIT 1")
+      .get(from, paper.madeAt) as { reason: string | null } | null;
+    return row?.reason ?? null;
+  }
+
+  /** Feedback events from `since` on (an ISO timestamp), oldest first, with the item each was about. */
+  function feedback(since = ""): FeedbackEvent[] {
+    return db
+      .query(
+        `SELECT f.kind, f.who, f.at, f.text, p.date, f.position, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
+         FROM feedback f JOIN papers p ON p.id = f.paper_id
+         LEFT JOIN items i ON i.paper_id = f.paper_id AND i.position = f.position
+         WHERE f.at >= ? ORDER BY f.id`,
+      )
+      .all(since)
+      .map((row) => {
+        const event = row as FeedbackEvent & { mustKnow: number | null };
+        return { ...event, mustKnow: event.mustKnow === 1 };
+      });
+  }
+
+  /** Asks Claude for a revised profile from the week's Feedback, Must-know aside. The result is the exit code. */
+  async function reviseProfile() {
+    const notRevised = (why: string) => (deps.print(`Profile not revised: ${why}`), 1);
+    const current = profile();
+    if (!current) return notRevised("there is no Interest profile yet.");
+    const since = new Date(deps.now().getTime() - WEEK_MS).toISOString();
+    const week = feedback(since).filter((event) => event.who === deps.owner && !event.mustKnow);
+    if (!week.length) {
+      deps.print("No Feedback this week: the profile stays as it is.");
+      return 0;
+    }
+    const run = await deps.engine.run({ prompt: revisionPrompt({ profile: current, feedback: week }), schema: REVISION_SCHEMA });
+    if (!run.ok) return notRevised(`the engine failed: ${run.error}`);
+    const answer = run.output as { profile?: unknown; reason?: unknown } | null;
+    const [text, reason] = [answer?.profile, answer?.reason];
+    if (typeof text !== "string" || !text.trim() || typeof reason !== "string" || !reason.trim()) {
+      return notRevised("the answer had no profile or no reason.");
+    }
+    setProfile({ kind: "revision", who: null, reason: reason.trim(), text });
+    deps.print(`Revised the profile: ${reason.trim()}`);
+    if (run.costUsd !== null) deps.print(`Cost: $${run.costUsd.toFixed(2)} at API prices`);
+    return 0;
   }
 
   function profile() {
@@ -142,7 +225,8 @@ export function createApp(deps: AppDeps) {
     const recent = recentStories(now);
     const notes = unappliedNotes();
     const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text) });
-    const run = await deps.engine.run({ prompt, schema: ITEM_SCHEMA });
+    const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
+    for (const problem of feeds.problems) deps.print(problem);
     if (!run.ok && run.loginRejected) throw new LoginNeeded(`Claude's login was rejected: ${run.error?.replace(/\.$/, "")}.`);
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
@@ -156,7 +240,7 @@ export function createApp(deps: AppDeps) {
       if (updateOf && !earlier) deps.print(`Not an Update: ${item.headline} names ${updateOf}, which no recent paper has.`);
       return { ...item, update: earlier ? { id: earlier.id, headline: earlier.headline } : null };
     });
-    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, items };
+    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines: feeds.lines, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 
@@ -183,6 +267,7 @@ export function createApp(deps: AppDeps) {
           item.update?.id ?? null, item.update?.headline ?? null,
         ),
       );
+      if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify(paper.lines));
     })();
   }
 
@@ -243,8 +328,10 @@ export function createApp(deps: AppDeps) {
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
       .all(paper.id) as (Item & { mustKnow: number; updateOf: string | null; updateHeadline: string | null })[];
+    const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
     return {
       ...paper,
+      lines: lines ? (JSON.parse(lines.json) as FeedLines) : null,
       items: items.map(({ updateOf, updateHeadline, ...item }) => ({
         ...item,
         mustKnow: item.mustKnow === 1,
@@ -283,7 +370,8 @@ export function createApp(deps: AppDeps) {
       const user = request.headers.get("remote-user") || null;
       const isOwner = deps.owner !== null && user === deps.owner;
       const ownerOnly = new Response("Only the owner can change Claude's login.", { status: 403 });
-      const ownerView = (paper: { id: number } | null) => (isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id) } : null);
+      const ownerView = (paper: (PaperView & { id: number }) | null) =>
+        isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id), thisWeek: thisWeek(paper) } : null;
 
       if (request.method === "POST") {
         // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
@@ -307,6 +395,16 @@ export function createApp(deps: AppDeps) {
           if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
           record(value, paperId, position, user!);
           return done(request, `${pageOf(paper.date)}#item-${position + 1}`);
+        }
+
+        if (pathname === "/profile") {
+          if (!isOwner) return new Response("Only the owner can change the Interest profile.", { status: 403 });
+          const form = await request.formData();
+          const text = String(form.get("profile") ?? "").replace(/\r\n/g, "\n");
+          if (!text.trim()) return new Response("The profile can't be empty.", { status: 400 });
+          const reason = String(form.get("reason") ?? "").trim() || null;
+          if (text !== profile() || reason) setProfile({ kind: "owner", who: user, reason, text });
+          return done(request, "/profile");
         }
 
         const note = pathname.match(/^\/papers\/(\d+)\/note$/);
@@ -347,6 +445,10 @@ export function createApp(deps: AppDeps) {
         const paper = paperOn(today);
         return html(renderPaper(paper, latest.date, ownerView(paper)));
       }
+      if (pathname === "/profile") {
+        if (!isOwner) return new Response("Only the owner sees the Interest profile.", { status: 403 });
+        return html(renderProfile(profile(), profileLog()));
+      }
       if (pathname === "/archive") {
         const papers = db.query("SELECT DISTINCT date FROM papers ORDER BY date DESC").all() as { date: string }[];
         return html(renderArchive(papers.map(({ date }) => ({ date, items: paperOn(date)!.items.length }))));
@@ -356,25 +458,13 @@ export function createApp(deps: AppDeps) {
       return paper ? html(renderPaper(paper, null, ownerView(paper))) : notFound;
     },
 
-    /** Every Feedback event, oldest first, with the item it was about: what the weekly revision reads. */
-    feedback(): FeedbackEvent[] {
-      return db
-        .query(
-          `SELECT f.kind, f.who, f.at, f.text, p.date, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
-           FROM feedback f JOIN papers p ON p.id = f.paper_id
-           LEFT JOIN items i ON i.paper_id = f.paper_id AND i.position = f.position
-           ORDER BY f.id`,
-        )
-        .all()
-        .map((row) => {
-          const event = row as FeedbackEvent & { mustKnow: number | null };
-          return { ...event, mustKnow: event.mustKnow === 1 };
-        });
-    },
+    /** Every Feedback event, oldest first, with the item it was about; `since` (an ISO timestamp) leaves out older ones. */
+    feedback,
 
     /** Runs a command; the result is the process exit code. */
-    async job(name: "make-paper" | "dry-run" | "check-login"): Promise<number> {
+    async job(name: "make-paper" | "dry-run" | "revise-profile" | "check-login"): Promise<number> {
       if (name === "check-login") return checkLogin();
+      if (name === "revise-profile") return reviseProfile();
       try {
         const { paper, run, noteIds } = await makePaper();
         if (name === "dry-run") deps.print(paperText(paper));

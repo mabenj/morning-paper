@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createApp, type Engine, type EngineRequest, type EngineRun } from "../src/app";
+import { createApp, type Engine, type EngineRequest, type EngineRun, type Feeds } from "../src/app";
 import type { StartLogin } from "../src/login";
 import { readStream } from "../src/claude";
 
@@ -103,13 +103,49 @@ let files = 0;
 /** A token file path of its own, in a folder that doesn't exist yet. */
 export const freshTokenFile = () => join(SCRATCH, String(++files), "claude-token");
 
+/** Recorded responses of the real feed sources, by host (coordinates in them changed to the test place's). */
+const FEED_RECORDINGS: Record<string, string> = {
+  "opendata.fmi.fi": "fmi-forecast.xml",
+  "api.met.no": "metno-compact.json",
+  "sahkotin.fi": "sahkotin-prices.json",
+  "api.spot-hinta.fi": "spot-hinta-today.json",
+  "query1.finance.yahoo.com": "yahoo-spark.json",
+  "quote.cnbc.com": "cnbc-quotes.json",
+  "data-api.ecb.europa.eu": "ecb-eurusd.csv",
+};
+
+/** The morning the feed recordings are for: 06:40 in Helsinki on Sunday 29.11.2026. */
+export const FEEDS_MORNING = new Date("2026-11-29T04:40:00Z");
+export const PLACE = { name: "Northfield", lat: 61, lon: 24 };
+
+/**
+ * Feeds that answer with the recorded responses. Hosts in `down` answer 503;
+ * `answers` replaces a host's recorded body.
+ */
+export function recordedFeeds(options: { down?: string[]; answers?: Record<string, string> } = {}) {
+  const requested: string[] = [];
+  const feeds: Feeds = {
+    place: PLACE,
+    async get(url) {
+      requested.push(url);
+      const host = new URL(url).hostname;
+      if (options.down?.includes(host)) return new Response("Service unavailable", { status: 503 });
+      if (options.answers?.[host] !== undefined) return new Response(options.answers[host]);
+      const file = FEED_RECORDINGS[host];
+      if (!file) return new Response("Not found", { status: 404 });
+      return new Response(readFileSync(new URL(`./fixtures/feeds/${file}`, import.meta.url), "utf8"));
+    },
+  };
+  return { feeds, requested };
+}
+
 /** Sign-in names: the owner, whose Feedback counts, and another Household member. */
 export const OWNER = "alex";
 export const PARTNER = "sam";
 
 export function build(
   options: {
-    engine?: Engine; now?: Date | (() => Date); seed?: string | null; db?: Database; owner?: string | null;
+    engine?: Engine; feeds?: Feeds; now?: Date | (() => Date); seed?: string | null; db?: Database; owner?: string | null;
     baseUrl?: string | null; login?: StartLogin; tokenFile?: string;
   } = {},
 ) {
@@ -118,6 +154,7 @@ export function build(
   const app = createApp({
     db: options.db ?? new Database(":memory:"),
     engine: options.engine ?? fakeEngine().engine,
+    feeds: options.feeds ?? recordedFeeds().feeds,
     now: typeof now === "function" ? now : () => now ?? MORNING,
     login: options.login ?? fakeSetupToken().start,
     tokenFile: options.tokenFile ?? freshTokenFile(),
