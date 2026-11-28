@@ -49,7 +49,7 @@ Topics, roughly in order of interest:
 | `MORNING_PAPER_URL` | none | The address readers open the app at, such as `https://news.example`. The jobs' messages link the login page under it. Unset, they print the bare path `/claude-login`. |
 | `MORNING_PAPER_OWNER` | none | The owner's Sign-in name. Only this reader gets 👍/👎 and the Note box, and only their Feedback is recorded. Unset, nobody's is. |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where `serve` listens |
-| `MORNING_PAPER_LATLON` | none | Where the weather line is for, as `lat,lon` (e.g. `60.17,24.94`). Unset, the weather line says there's no forecast. |
+| `MORNING_PAPER_LATLON` | none | Where the weather line is for, as `lat,lon` (e.g. `60.17,24.94`). Unset, the weather line says there's no forecast; anything but two numbers counts as unset, with a warning when the app starts. |
 | `MORNING_PAPER_PLACE` | none | The place's name, shown at the start of the weather line |
 | `TZ` | the system's | The paper's day is the local date in this time zone. The spot price and the weather cover that day. |
 

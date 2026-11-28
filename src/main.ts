@@ -11,11 +11,17 @@ const seedPath = env.MORNING_PAPER_SEED ?? "data/seed-profile.txt";
 const tokenFile = env.MORNING_PAPER_TOKEN_FILE ?? "data/claude-token";
 const port = Number(env.PORT ?? 8080);
 
-/** The weather's place: MORNING_PAPER_LATLON as "lat,lon", named by MORNING_PAPER_PLACE. */
+/** The weather's place: MORNING_PAPER_LATLON as "lat,lon", named by MORNING_PAPER_PLACE. Anything else is no place. */
 function place(): Feeds["place"] {
-  const [lat, lon] = (env.MORNING_PAPER_LATLON ?? "").split(",").map((part) => Number(part.trim()));
-  if (lat === undefined || lon === undefined || !Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  return { name: env.MORNING_PAPER_PLACE?.trim() ?? "", lat, lon };
+  const latlon = env.MORNING_PAPER_LATLON ?? "";
+  if (!latlon.trim()) return null;
+  const parts = latlon.split(",").map((part) => part.trim());
+  const [lat, lon] = parts.map(Number);
+  if (parts.length !== 2 || parts.includes("") || !Number.isFinite(lat) || !Number.isFinite(lon)) {
+    console.warn(`MORNING_PAPER_LATLON "${latlon}" isn't "lat,lon", so there's no weather line.`);
+    return null;
+  }
+  return { name: env.MORNING_PAPER_PLACE?.trim() ?? "", lat: lat!, lon: lon! };
 }
 
 /** The feeds' HTTP: every source asks for an identifying User-Agent. */
