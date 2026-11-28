@@ -3,6 +3,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Engine, EngineRun } from "./app";
+import type { StartLogin } from "./login";
 
 /** Web search and web fetch are the only tools; everything else Claude Code could load is switched off. */
 const FLAGS = [
@@ -50,6 +51,7 @@ export function claudeCode({ tokenFile, timeoutMs = 20 * 60 * 1000 }: ClaudeOpti
 export function readStream(transcript: string): EngineRun {
   const run: EngineRun = {
     ok: false, error: "the run ended without a result", output: null, found: [], fetched: [], costUsd: null, allowance: null,
+    loginRejected: false,
   };
   for (const line of transcript.split("\n")) {
     let event;
@@ -74,7 +76,10 @@ export function readStream(transcript: string): EngineRun {
       const now = { fiveHour: windows.five_hour.utilization, week: windows.seven_day.utilization };
       run.allowance = { from: run.allowance?.from ?? now, to: now };
     }
+    // A missing, invalid or expired login: Claude Code marks its answer, and a rejected token also comes back as a 401.
+    if (event.type === "assistant" && event.error === "authentication_failed") run.loginRejected = true;
     if (event.type === "result") {
+      if (event.api_error_status === 401) run.loginRejected = true;
       run.ok = event.subtype === "success" && !event.is_error;
       run.error = run.ok ? undefined : String(event.result ?? event.subtype);
       run.output = event.structured_output ?? null;
@@ -83,3 +88,22 @@ export function readStream(transcript: string): EngineRun {
   }
   return run;
 }
+
+/**
+ * `claude setup-token` in a pseudo-terminal from Bun's own spawn, since it won't run without one. The terminal is
+ * wide so the link and the token come out on one line each.
+ */
+export const setupToken: StartLogin = (onOutput) => {
+  const decoder = new TextDecoder();
+  const proc = Bun.spawn(["claude", "setup-token"], {
+    terminal: { cols: 500, rows: 50, data: (_, bytes) => onOutput(decoder.decode(bytes, { stream: true })) },
+  });
+  return {
+    write: (text) => proc.terminal!.write(text),
+    kill: () => {
+      proc.kill();
+      proc.terminal?.close();
+    },
+    exited: proc.exited,
+  };
+};

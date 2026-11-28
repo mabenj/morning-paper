@@ -1,10 +1,17 @@
 // The test seam: the whole app, with the engine, the feeds and the clock faked and an in-memory SQLite.
 import { Database } from "bun:sqlite";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { createApp, type Engine, type EngineRequest, type EngineRun } from "../src/app";
+import type { StartLogin } from "../src/login";
 import { readStream } from "../src/claude";
 
-const RECORDED = readFileSync(new URL("./fixtures/paper-run.stream.jsonl", import.meta.url), "utf8");
+const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8");
+const RECORDED = fixture("paper-run.stream.jsonl");
+
+/** A recorded run that failed before Claude answered: `login-rejected` (a bad token) or `not-logged-in` (no login at all). */
+export const failedRun = (name: "login-rejected" | "not-logged-in") => readStream(fixture(`${name}.stream.jsonl`));
 
 export const SEED = `I live in Lakeside, a mid-sized town in Examplia, and read in English.
 
@@ -40,18 +47,83 @@ export function fakeEngine(run: EngineRun | (() => EngineRun) = recordedRun()) {
 
 export const MORNING = new Date("2026-03-14T06:40:00Z");
 
+/** What the fake `claude setup-token` prints and takes, in the shapes the real one uses. */
+export const AUTHORIZE_URL =
+  "https://claude.ai/oauth/authorize?code=true&client_id=00000000-test&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=Ab-_9z&code_challenge_method=S256&state=St4te";
+export const CODE = "c0de-from-claude-ai#St4te";
+export const TOKEN = "sk-ant-oat01-Fake_token-for-tests-only";
+
+/**
+ * A fake `claude setup-token` in a terminal. Like the real one it prints the authorize link, echoes what's typed,
+ * submits only on a `\r` sent on its own, then prints the token for the right code or ends on a wrong one.
+ */
+export function fakeSetupToken() {
+  const runs: { killed: boolean; ended: boolean }[] = [];
+  const start: StartLogin = (onOutput) => {
+    const run = { killed: false, ended: false };
+    runs.push(run);
+    let typed = "";
+    let exit!: (code: number) => void;
+    const exited = new Promise<number>((resolve) => (exit = resolve)).then((code) => ((run.ended = true), code));
+    const print = (text: string) => setTimeout(() => !run.ended && onOutput(text), 1);
+    print(
+      `\x1b[2J\x1b[H\x1b[1mWelcome to Claude Code\x1b[22m\r\n\r\nBrowser didn't open? Use the url below to sign in:\r\n\r\n` +
+        `\x1b[2m${AUTHORIZE_URL}\x1b[22m\r\n\r\n\x1b[1mPaste code here if prompted >\x1b[22m `,
+    );
+    return {
+      write(text) {
+        if (text !== "\r") return void ((typed += text), print(text));
+        const right = typed === CODE;
+        print(
+          right
+            ? `\r\n\x1b[32m✓\x1b[39m Long-lived authentication token created successfully!\r\n\r\nYour OAuth token (valid for 1 year):\r\n\r\n\x1b[1m${TOKEN}\x1b[22m\r\n\r\nStore this token securely.\r\n`
+            : "\r\nOAuth error: Request failed with status code 400\r\n",
+        );
+        setTimeout(() => exit(right ? 0 : 1), 5);
+      },
+      kill() {
+        run.killed = true;
+        exit(143);
+      },
+      exited,
+    };
+  };
+  return { start, runs };
+}
+
+/** A clock a test can move. */
+export function clock(start = MORNING) {
+  let now = start;
+  return { now: () => now, advance: (ms: number) => (now = new Date(now.getTime() + ms)), set: (to: Date) => (now = to) };
+}
+
+const SCRATCH = mkdtempSync(join(tmpdir(), "morning-paper-test-"));
+process.on("exit", () => rmSync(SCRATCH, { recursive: true, force: true }));
+let files = 0;
+/** A token file path of its own, in a folder that doesn't exist yet. */
+export const freshTokenFile = () => join(SCRATCH, String(++files), "claude-token");
+
 /** Sign-in names: the owner, whose Feedback counts, and another Household member. */
 export const OWNER = "alex";
 export const PARTNER = "sam";
 
-export function build(options: { engine?: Engine; now?: Date; seed?: string | null; db?: Database; owner?: string | null } = {}) {
+export function build(
+  options: {
+    engine?: Engine; now?: Date | (() => Date); seed?: string | null; db?: Database; owner?: string | null;
+    baseUrl?: string | null; login?: StartLogin; tokenFile?: string;
+  } = {},
+) {
   const lines: string[] = [];
+  const now = options.now;
   const app = createApp({
     db: options.db ?? new Database(":memory:"),
     engine: options.engine ?? fakeEngine().engine,
-    now: () => options.now ?? MORNING,
+    now: typeof now === "function" ? now : () => now ?? MORNING,
+    login: options.login ?? fakeSetupToken().start,
+    tokenFile: options.tokenFile ?? freshTokenFile(),
     seedProfile: options.seed === undefined ? SEED : options.seed,
     owner: options.owner === undefined ? OWNER : options.owner,
+    baseUrl: options.baseUrl === undefined ? "https://news.example" : options.baseUrl,
     print: (line) => lines.push(line),
   });
   return { app, output: () => lines.join("\n") };

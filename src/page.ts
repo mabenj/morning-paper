@@ -1,5 +1,6 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
 import type { PaperItem, Vote } from "./app";
+import type { LoginOutcome, TokenDates } from "./login";
 
 export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; items: PaperItem[] };
 /** What the owner sees on top of the paper. Null for every other reader. */
@@ -41,6 +42,10 @@ nav a, main > p a { color: var(--link); }
   background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
 .note button { margin-top: 0.5rem; min-height: 2.75rem; padding: 0 1.25rem; font: 1rem system-ui, sans-serif; cursor: pointer; }
 .note li { margin: 0.25rem 0; }
+.login a { overflow-wrap: anywhere; color: var(--link); }
+.login input { width: 100%; min-height: 2.75rem; padding: 0.5rem; font: 1rem ui-monospace, monospace; color: inherit;
+  background: transparent; border: 1px solid var(--rule); border-radius: 0.5rem; }
+.login button { margin-top: 0.5rem; min-height: 2.75rem; padding: 0 1.25rem; font: 1rem system-ui, sans-serif; cursor: pointer; }
 `;
 
 /** "2026-03-13/2" → the earlier paper's date and the item's anchor on it. */
@@ -156,6 +161,37 @@ export function renderArchive(papers: { date: string; items: number }[]) {
   );
   return page(`<header><h1>Archive</h1></header>
 ${rows.length ? `<ul class="archive">${rows.join("\n")}</ul>` : "<p>No papers yet.</p>"}`);
+}
+
+const OUTCOMES: Record<LoginOutcome, string> = {
+  saved: "Logged in. The next paper uses the new login.",
+  "wrong-code": "That code didn't work, so this login attempt has ended. Start again for a new link.",
+  "timed-out": "The login took more than ten minutes, so it was stopped. Start again for a new link.",
+  "no-link": "Claude Code didn't show a login link. Try again in a moment.",
+};
+
+/** A moment's local day, e.g. "Sunday 14 March 2027". */
+export const day = (date: Date) =>
+  date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
+
+/** The owner's Claude login page: the state of the saved login, and either a link and code box or a start button. */
+export function renderLogin(view: { link: string | null; outcome: LoginOutcome | null; token: TokenDates | null }) {
+  const status = view.token
+    ? `Claude's login was made on ${esc(day(view.token.made))} and is good until ${esc(day(view.token.ends))}.`
+    : "There is no Claude login yet, so no paper can be made.";
+  const said = view.outcome ? `<p class="outcome"><strong>${esc(OUTCOMES[view.outcome])}</strong></p>` : "";
+  const steps = view.link
+    ? `<ol>
+<li>Open <a href="${esc(view.link)}" rel="noopener noreferrer" target="_blank">${esc(view.link)}</a> and approve on claude.ai.</li>
+<li>Paste the code claude.ai shows you here, within ten minutes of starting:
+<form method="post" action="/claude-login/code"><input name="code" aria-label="Code" autocomplete="off" required>
+<button>Finish login</button></form></li>
+</ol>`
+    : `<form method="post" action="/claude-login/start"><button>${view.token ? "Log in again" : "Log in"}</button></form>
+<p>This starts Claude Code's login and shows a claude.ai link to approve. A login lasts a year.</p>`;
+  return page(`<header><h1>Claude login</h1></header>
+${said}<p>${status}</p>
+<section class="login">${steps}</section>`);
 }
 
 function page(body: string) {

@@ -1,8 +1,9 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
-import { paperText, renderArchive, renderPaper, type PaperView } from "./page";
+import { day, paperText, renderArchive, renderLogin, renderPaper, type PaperView } from "./page";
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, type RecentStory } from "./prompt";
+import { createLogin, tokenDates, type StartLogin } from "./login";
 
 export type EngineRequest = { prompt: string; schema: object };
 export type EngineRun = {
@@ -18,6 +19,8 @@ export type EngineRun = {
   costUsd: number | null;
   /** The plan's usage limits at the start and end of the run, as fractions; null when the engine has none. */
   allowance: { from: Allowance; to: Allowance } | null;
+  /** The run was refused because Claude's login is missing, invalid or expired. */
+  loginRejected?: boolean;
 };
 export type Allowance = { fiveHour: number; week: number };
 /** The seam to Claude: one run of a prompt with a JSON schema for the answer. */
@@ -37,11 +40,20 @@ export type Item = {
 /** An Item as the paper keeps it; `update` is the earlier item it continues, when it's an Update. */
 export type PaperItem = Omit<Item, "updateOf"> & { update: { id: string; headline: string } | null };
 
+/** The login check warns this many days before the token's year runs out. */
+const WARN_DAYS = 10;
+
 /** Fewer items than this, after the link check, is no paper: a slow day still has four stories worth reading. */
 const MIN_ITEMS = 4;
 
 /** A run that ended without a paper. */
 export class PaperFailed extends Error {}
+/** A run Claude refused for its login: only the owner can fix it, on the login page. */
+class LoginNeeded extends Error {}
+
+/** Exit codes of the jobs: no paper could be made, or the owner has to log in to Claude again. */
+export const NO_PAPER = 1;
+export const NEEDS_LOGIN = 3;
 
 export type AppDeps = {
   db: Database;
@@ -52,6 +64,12 @@ export type AppDeps = {
   print: (line: string) => void;
   /** The owner's Sign-in name: only their Feedback counts. Null when nobody is the owner. */
   owner: string | null;
+  /** Where readers reach the app, e.g. `https://news.example`, for links in the jobs' messages. Null prints bare paths. */
+  baseUrl: string | null;
+  /** Starts `claude setup-token` in a terminal, for the owner's login page. */
+  login: StartLogin;
+  /** Where the login page keeps the token the engine runs with. */
+  tokenFile: string;
 };
 
 /** Votes are kept as events: an item's latest vote is the one that stands. */
@@ -105,6 +123,8 @@ const dayOf = (now: Date) =>
 
 export function createApp(deps: AppDeps) {
   const { db } = deps;
+  const loginLink = `${deps.baseUrl?.replace(/\/+$/, "") ?? ""}/claude-login`;
+  const login = createLogin({ start: deps.login, tokenFile: deps.tokenFile, now: deps.now });
   migrate(db);
   if (deps.seedProfile?.trim() && !profile()) {
     db.query("INSERT INTO profile (id, text, updated_at) VALUES (1, ?, ?)").run(deps.seedProfile, deps.now().toISOString());
@@ -123,6 +143,7 @@ export function createApp(deps: AppDeps) {
     const notes = unappliedNotes();
     const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text) });
     const run = await deps.engine.run({ prompt, schema: ITEM_SCHEMA });
+    if (!run.ok && run.loginRejected) throw new LoginNeeded(`Claude's login was rejected: ${run.error?.replace(/\.$/, "")}.`);
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
     for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);
@@ -232,6 +253,27 @@ export function createApp(deps: AppDeps) {
     };
   }
 
+  /** Passes while the saved token has more than WARN_DAYS left; otherwise says so with the login page's link. */
+  function checkLogin() {
+    const token = tokenDates(deps.tokenFile);
+    if (!token) {
+      deps.print(`No Claude login yet. Log in at ${loginLink}`);
+      return NEEDS_LOGIN;
+    }
+    const now = deps.now();
+    // Whole calendar days, so the 5th to the 14th is 9 days whatever the hour.
+    const days = (Date.parse(dayOf(token.ends)) - Date.parse(dayOf(now))) / (24 * 3600 * 1000);
+    if (days > WARN_DAYS) {
+      deps.print(`Claude's login is good until ${day(token.ends)}.`);
+      return 0;
+    }
+    const when = now >= token.ends
+      ? `ended on ${day(token.ends)}`
+      : `ends on ${day(token.ends)}, ${days === 0 ? "today" : `in ${days} day${days === 1 ? "" : "s"}`}`;
+    deps.print(`Claude's login ${when}. Log in again at ${loginLink}`);
+    return NEEDS_LOGIN;
+  }
+
   return {
     async fetch(request: Request): Promise<Response> {
       const url = new URL(request.url);
@@ -240,12 +282,20 @@ export function createApp(deps: AppDeps) {
       const html = (body: string) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
       const user = request.headers.get("remote-user") || null;
       const isOwner = deps.owner !== null && user === deps.owner;
+      const ownerOnly = new Response("Only the owner can change Claude's login.", { status: 403 });
       const ownerView = (paper: { id: number } | null) => (isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id) } : null);
 
       if (request.method === "POST") {
         // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
         const origin = request.headers.get("origin");
         if (origin !== null && URL.parse(origin)?.host !== url.host) return new Response("Cross-site post refused.", { status: 403 });
+
+        if (pathname === "/claude-login/start" || pathname === "/claude-login/code") {
+          if (!isOwner) return ownerOnly;
+          if (pathname === "/claude-login/start") await login.start();
+          else await login.submit(String((await request.formData()).get("code") ?? ""));
+          return new Response(null, { status: 303, headers: { location: "/claude-login" } });
+        }
 
         const vote = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/vote$/);
         if (vote) {
@@ -273,6 +323,14 @@ export function createApp(deps: AppDeps) {
       }
 
       if (request.method !== "GET") return notFound;
+
+      if (pathname === "/claude-login") {
+        if (!isOwner) return ownerOnly;
+        // It holds a one-off login link, so no copy is kept anywhere.
+        const response = html(renderLogin(login.view()));
+        response.headers.set("cache-control", "no-store");
+        return response;
+      }
 
       const open = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/open$/);
       if (open) {
@@ -315,7 +373,8 @@ export function createApp(deps: AppDeps) {
     },
 
     /** Runs a command; the result is the process exit code. */
-    async job(name: "make-paper" | "dry-run"): Promise<number> {
+    async job(name: "make-paper" | "dry-run" | "check-login"): Promise<number> {
+      if (name === "check-login") return checkLogin();
       try {
         const { paper, run, noteIds } = await makePaper();
         if (name === "dry-run") deps.print(paperText(paper));
@@ -330,9 +389,13 @@ export function createApp(deps: AppDeps) {
         }
         return 0;
       } catch (error) {
+        if (error instanceof LoginNeeded) {
+          deps.print(`No paper: ${error.message} Log in at ${loginLink}`);
+          return NEEDS_LOGIN;
+        }
         if (!(error instanceof PaperFailed)) throw error;
         deps.print(`No paper: ${error.message}`);
-        return 1;
+        return NO_PAPER;
       }
     },
   };
