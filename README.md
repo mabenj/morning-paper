@@ -39,6 +39,8 @@ Topics, roughly in order of interest:
 - Open source: releases and what's hot
 ```
 
+Items are written in English. An item whose source is in another language the profile says the reader reads, such as "read in Finnish and English", is written in that language.
+
 ### Configuration
 
 | Variable | Default | What it is |

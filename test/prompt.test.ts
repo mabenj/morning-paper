@@ -15,6 +15,7 @@ test("Claude is asked with today's date, the Interest profile, the definition of
   expect(prompt).toContain("Mark 2-3 items as mustKnow");
   expect(prompt).toContain("regardless of the reader's interests");
   expect(prompt).toContain("Every item's url must be the exact URL");
+  expect(prompt).toContain("a language the Interest profile says the reader reads: then write them in the source's language");
 });
 
 test("Claude is asked for items of a fixed shape", async () => {
@@ -24,7 +25,7 @@ test("Claude is asked for items of a fixed shape", async () => {
 
   const [{ schema }] = requests as unknown as { schema: { properties: { items: { items: { required: string[] } } } } }[];
   expect(schema.properties.items.items.required.sort()).toEqual(
-    ["headline", "mustKnow", "source", "summary", "topic", "updateOf", "url", "whyItMatters"],
+    ["headline", "language", "mustKnow", "source", "summary", "topic", "updateOf", "url", "whyItMatters"],
   );
 });
 

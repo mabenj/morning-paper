@@ -108,3 +108,29 @@ test("a paper with fewer than two Must-know items is still made", async () => {
   expect(await app.job("make-paper")).toBe(0);
   expect((await sectionsOf(app)).map(([header]) => header)).not.toContain("Must-know");
 });
+
+test("an item Claude wrote in Finnish is marked Finnish on the page; the rest stay English", async () => {
+  const run = recordedRun((r) => {
+    const [first, second] = itemsOf(r);
+    Object.assign(first!, { language: "fi", headline: "Eduskunta hyväksyi ratayhteyden budjetin" });
+    second!.language = "en";
+  });
+  const { app } = build({ engine: fakeEngine(run).engine });
+  await app.job("make-paper");
+
+  const { html } = await page(app);
+  expect(html).toContain('<h3 lang="fi"><a');
+  expect(html).toContain("Eduskunta hyväksyi ratayhteyden budjetin");
+  expect(html.match(/lang="fi"/g)).toHaveLength(3);
+});
+
+test("an item without a usable language is shown as English", async () => {
+  const run = recordedRun((r) => {
+    itemsOf(r)[0]!.language = "Finnish<script>";
+  });
+  const { app } = build({ engine: fakeEngine(run).engine });
+  await app.job("make-paper");
+
+  const { html } = await page(app);
+  expect(html).not.toMatch(/<(h3|p|span) lang=/);
+});

@@ -33,6 +33,9 @@ function seen(run: EngineRun) {
   return urls;
 }
 
+/** Claude's language code for an item, or English when it gave none that looks like one. */
+const languageOf = (code: unknown) => (typeof code === "string" && /^[a-z]{2,3}$/i.test(code) ? code.toLowerCase() : "en");
+
 export type Dropped = { item: Partial<Item>; reason: string };
 
 /** Keeps the items in the item shape whose link the run saw, and no more than three of them as Must-know. */
@@ -49,7 +52,7 @@ export function checkItems(run: EngineRun): { kept: Item[]; dropped: Dropped[] }
       dropped.push({ item, reason: "not found or fetched in this run" });
     } else {
       const mustKnow = item.mustKnow && kept.filter((k) => k.mustKnow).length < MAX_MUST_KNOW;
-      kept.push({ ...item, mustKnow });
+      kept.push({ ...item, mustKnow, language: languageOf(item.language) });
     }
   }
   return { kept, dropped };

@@ -120,11 +120,13 @@ function article(item: PaperItem, n: number, ctx: ItemContext) {
   const buttons = ctx.owner && base
     ? `\n  <form class="vote" method="post" action="${base}/vote">${button("up", "More like this", "👍")}${button("down", "Less like this", "👎")}</form>`
     : "";
+  // The page is in English; Claude's text in another language is marked so, for hyphenation and screen readers.
+  const lang = item.language === "en" ? "" : ` lang="${esc(item.language)}"`;
   return `<article id="item-${n}">
-  <h3><a href="${href}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>${updateLine(item)}
+  <h3${lang}><a href="${href}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>${updateLine(item)}
   <p class="source">${esc(item.source)}</p>
-  <p class="summary">${esc(item.summary)}</p>
-  <p class="why">Why it matters: ${esc(item.whyItMatters)}</p>
+  <p class="summary"${lang}>${esc(item.summary)}</p>
+  <p class="why">Why it matters: <span${lang}>${esc(item.whyItMatters)}</span></p>
   <p class="more"><a href="${href}" rel="noopener noreferrer">Read at ${esc(item.source)}</a></p>${buttons}
 </article>`;
 }
