@@ -1,7 +1,7 @@
 // The data feeds behind the paper's Feed lines: weather, spot price and the Markets strip.
 // Figures go from the source's response to the line unchanged, apart from rounding for display,
 // and never pass through Claude. Each feed tries its primary source, then its backup.
-import type { Feeds } from "./app";
+import type { Feeds, Place } from "./app";
 import { dateWithoutYear, shortDate } from "./dates";
 
 /** One Feed line, and the credit its source asks for. */
@@ -79,7 +79,7 @@ function summarise(hours: Hour[], wet: (symbol: string) => boolean): Weather {
 
 const inDay = (day: Date) => (time: Date) => time >= at(day, DAY_FROM) && time <= at(day, DAY_TO);
 
-async function fmiWeather(feeds: Feeds, lat: number, lon: number, day: Date): Promise<Weather> {
+async function fmiWeather(feeds: Feeds, { lat, lon }: Place, day: Date): Promise<Weather> {
   const url =
     "https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature" +
     "&storedquery_id=fmi::forecast::edited::weather::scandinavia::point::simple" +
@@ -121,7 +121,7 @@ const metNoWords = (code: string) =>
     .replace(/(light|heavy|rain|sleet|snow|showers|and|thunder|partly|clear)(?=[a-z])/g, "$1 ")
     .replace("clear sky", "clear");
 
-async function metNoWeather(feeds: Feeds, lat: number, lon: number, day: Date): Promise<Weather> {
+async function metNoWeather(feeds: Feeds, { lat, lon }: Place, day: Date): Promise<Weather> {
   const url = `https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=${lat.toFixed(4)}&lon=${lon.toFixed(4)}`;
   const steps = (await json(feeds, url)).properties.timeseries as MetNoStep[];
   const hours = steps.flatMap(({ time, data }): Hour[] =>
@@ -308,8 +308,8 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
     }
     const got = await firstOf(
       [
-        { name: "FMI", credit: "weather from the Finnish Meteorological Institute (CC BY 4.0)", read: () => fmiWeather(feeds, place.lat, place.lon, now) },
-        { name: "MET Norway", credit: "weather from MET Norway (CC BY 4.0)", read: () => metNoWeather(feeds, place.lat, place.lon, now) },
+        { name: "FMI", credit: "weather from the Finnish Meteorological Institute (CC BY 4.0)", read: () => fmiWeather(feeds, place, now) },
+        { name: "MET Norway", credit: "weather from MET Norway (CC BY 4.0)", read: () => metNoWeather(feeds, place, now) },
       ],
       problems, "Weather",
     );
