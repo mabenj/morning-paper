@@ -139,7 +139,7 @@ function migrate(db: Database) {
 export type ProfileChange = { at: string; kind: "seed" | "owner" | "revision"; who: string | null; reason: string | null; text: string };
 
 /** After a form post: a page load gets sent back to the page, the page's own script just gets an answer. */
-const done = (request: Request, back: string) =>
+const afterPost = (request: Request, back: string) =>
   request.headers.get("accept")?.includes("text/html")
     ? new Response(null, { status: 303, headers: { location: back } })
     : new Response(null, { status: 204 });
@@ -171,7 +171,7 @@ export function createApp(deps: AppDeps) {
   }
 
   /** The reason of the weekly revision a Monday paper opens with: the latest one in the week before the paper was made. */
-  function thisWeek(paper: PaperView) {
+  function weeksRevisionReason(paper: PaperView) {
     if (new Date(`${paper.date}T12:00:00Z`).getUTCDay() !== 1) return null;
     const from = new Date(new Date(paper.madeAt).getTime() - WEEK_MS).toISOString();
     const row = db
@@ -382,7 +382,7 @@ export function createApp(deps: AppDeps) {
       const isOwner = deps.owner !== null && user === deps.owner;
       const ownerOnly = new Response("Only the owner can change Claude's login.", { status: 403 });
       const ownerView = (paper: (PaperView & { id: number }) | null) =>
-        isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id), thisWeek: thisWeek(paper) } : null;
+        isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id), thisWeek: weeksRevisionReason(paper) } : null;
 
       if (request.method === "POST") {
         // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
@@ -413,7 +413,7 @@ export function createApp(deps: AppDeps) {
           const value = form.get("vote");
           if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
           record(value, paperId, position, user!);
-          return done(request, `${pageOf(paper.date)}#item-${position + 1}`);
+          return afterPost(request, `${pageOf(paper.date)}#item-${position + 1}`);
         }
 
         if (pathname === "/profile") {
@@ -424,7 +424,7 @@ export function createApp(deps: AppDeps) {
           if (!text.trim()) return new Response("The profile can't be empty.", { status: 400 });
           const reason = String(form.get("reason") ?? "").trim() || null;
           if (text !== profile() || reason) setProfile({ kind: "owner", who: user, reason, text });
-          return done(request, "/profile");
+          return afterPost(request, "/profile");
         }
 
         const note = pathname.match(/^\/papers\/(\d+)\/note$/);
@@ -437,7 +437,7 @@ export function createApp(deps: AppDeps) {
           if (!form) return notAForm;
           const text = String(form.get("note") ?? "").trim();
           if (text) record("note", paperId, null, user!, text);
-          return done(request, `${pageOf(paper.date)}#note`);
+          return afterPost(request, `${pageOf(paper.date)}#note`);
         }
         return notFound;
       }

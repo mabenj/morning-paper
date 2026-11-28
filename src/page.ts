@@ -97,7 +97,8 @@ const earlier = (id: string) => {
   return { date, href: `/archive/${date}#item-${n}` };
 };
 
-function update(item: PaperItem) {
+/** For an Update, the line under its headline that links the earlier item. */
+function updateLine(item: PaperItem) {
   if (!item.update) return "";
   const { date, href } = earlier(item.update.id);
   return `\n  <p class="update"><strong>Update</strong> to <a href="${esc(href)}">${esc(item.update.headline)}</a> (${esc(dateWithoutYear(date))})</p>`;
@@ -106,7 +107,8 @@ function update(item: PaperItem) {
 /** The paper an item is drawn in: its saved id, if any, and what the owner sees. */
 type ItemContext = { paperId?: number; owner: OwnerView };
 
-function item(item: PaperItem, n: number, ctx: ItemContext) {
+/** The `n`th item of the paper (1-based) as an article. */
+function article(item: PaperItem, n: number, ctx: ItemContext) {
   const position = n - 1;
   const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/items/${position}`;
   // Links go through the app, which counts the owner's opens and redirects to the article.
@@ -118,7 +120,7 @@ function item(item: PaperItem, n: number, ctx: ItemContext) {
     ? `\n  <form class="vote" method="post" action="${base}/vote">${button("up", "More like this", "👍")}${button("down", "Less like this", "👎")}</form>`
     : "";
   return `<article id="item-${n}">
-  <h3><a href="${href}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>${update(item)}
+  <h3><a href="${href}" rel="noopener noreferrer">${esc(item.headline)}</a></h3>${updateLine(item)}
   <p class="source">${esc(item.source)}</p>
   <p class="summary">${esc(item.summary)}</p>
   <p class="why">Why it matters: ${esc(item.whyItMatters)}</p>
@@ -136,7 +138,7 @@ function grouped<T extends { mustKnow: boolean; topic: string }>(items: T[]) {
 /** The sections of the page; each item keeps its place in the paper (1, 2, …) as its anchor. */
 function sections(items: PaperItem[], ctx: ItemContext) {
   const { mustKnow, byTopic } = grouped(items.map((it, i) => ({ ...it, n: i + 1 })));
-  const list = (group: (PaperItem & { n: number })[]) => group.map((it) => item(it, it.n, ctx)).join("\n");
+  const list = (group: (PaperItem & { n: number })[]) => group.map((it) => article(it, it.n, ctx)).join("\n");
   return [
     mustKnow.length ? `<section><h2>Must-know</h2>${list(mustKnow)}</section>` : "",
     ...[...byTopic].map(([topic, group]) => `<section><h2>${esc(topic)}</h2>${list(group)}</section>`),
