@@ -65,7 +65,7 @@ test("with no paper today, the page says so and links to the latest earlier pape
 
   const { html } = await page(app);
   const text = plain(html);
-  expect(text).toContain("No paper today.");
+  expect(text).toContain("No paper today");
   expect(text).toContain("The latest is Thursday 12 March 2026's.");
   expect(html).toContain('href="/archive/2026-03-12"');
 });
@@ -74,6 +74,6 @@ test("with no paper ever, the page says there's none today and links to no earli
   const { app } = build();
 
   const { html } = await page(app);
-  expect(plain(html)).toContain("No paper today.");
+  expect(plain(html)).toContain("No paper today");
   expect(html).not.toContain('href="/archive/2');
 });

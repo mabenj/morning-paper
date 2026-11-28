@@ -6,7 +6,9 @@ test("today's paper opens with the Must-know items, then the rest under their To
   const { app } = build();
   expect(await app.job("make-paper")).toBe(0);
 
-  const text = plain((await page(app)).html);
+  // The order of the sections themselves, after the bar of links to them.
+  const { html } = await page(app);
+  const text = plain(html.slice(html.indexOf("</nav>", html.indexOf('<nav class="topics"'))));
   const order = [
     "Must-know",
     "Examplia's parliament passes the rail link budget",
@@ -27,17 +29,18 @@ test("today's paper opens with the Must-know items, then the rest under their To
   expect(positions).toEqual([...positions].sort((a, b) => a - b));
 });
 
-test("each item shows its headline, source, summary, why it matters and the link", async () => {
+test("each item shows its source, headline, why it matters, the summary behind a tap, and the link", async () => {
   const { app } = build();
   await app.job("make-paper");
 
   const { html } = await page(app);
   const text = plain(html);
   expect(text).toContain(
-    "Probe returns its first close-up images of the outer moon Orbit Report " +
+    "Orbit Report Probe returns its first close-up images of the outer moon " +
+      "Confirming water there would make it a prime target for the next mission. What happened " +
       "The probe passed 1,200 km above the moon's surface on Thursday and sent back the first detailed images. " +
       "Scientists say the ridges suggest liquid water below the ice. More data will come down over the next three weeks. " +
-      "Why it matters: Confirming water there would make it a prime target for the next mission.",
+      "Read at Orbit Report",
   );
   const probe = html.slice(html.lastIndexOf("<article", html.indexOf("Probe returns")));
   const link = probe.match(/href="([^"]+)"/)![1]!;
@@ -60,7 +63,8 @@ test("markup in Claude's text shows as text and never reaches the page as HTML",
   expect(html).not.toContain("<script>alert");
   expect(html).not.toContain("<img");
   expect(html).not.toContain("<b>");
-  expect(plain(html)).toContain('Budget passes <script>alert("x")</script> <b>Examplia</b> Broadcasting <img src=x onerror=alert(1)> It passed.');
+  expect(plain(html)).toContain('<b>Examplia</b> Broadcasting · Examplia Budget passes <script>alert("x")</script>');
+  expect(plain(html)).toContain("What happened <img src=x onerror=alert(1)> It passed. Read at <b>Examplia</b> Broadcasting");
 });
 
 test("the paper says what its run cost at API prices", async () => {
@@ -81,7 +85,7 @@ test("a paper made yesterday is not today's paper", async () => {
 /** The headlines under each section header of today's page, in order. */
 async function sectionsOf(app: ReturnType<typeof build>["app"]) {
   const { html } = await page(app);
-  return [...html.matchAll(/<section><h2>([^<]+)<\/h2>([\s\S]*?)<\/section>/g)].map(([, header, body]) => [
+  return [...html.matchAll(/<section id="[^"]+"[^>]*><h2>([^<]+?) <span>\d+<\/span><\/h2>([\s\S]*?)<\/section>/g)].map(([, header, body]) => [
     header,
     [...body!.matchAll(/<h3><a [^>]+>([^<]+)<\/a>/g)].map(([, headline]) => headline!.slice(0, 20)),
   ]);
@@ -133,4 +137,31 @@ test("an item without a usable language is shown as English", async () => {
 
   const { html } = await page(app);
   expect(html).not.toMatch(/<(h3|p|span) lang=/);
+});
+
+test("an item's summary is folded away until the reader opens it", async () => {
+  const { app } = build();
+  await app.job("make-paper");
+
+  const { html } = await page(app);
+  expect(html.match(/<details><summary>What happened<\/summary>/g)).toHaveLength(8);
+  expect(html).not.toContain("<details open");
+});
+
+test("the paper says how many stories it has and about how long it takes to read", async () => {
+  const { app } = build();
+  await app.job("make-paper");
+
+  expect(plain((await page(app)).html)).toMatch(/Saturday 14 March 2026 8 stories, [1-9] minutes?/);
+});
+
+test("the Topics bar links each section of the paper", async () => {
+  const { app } = build();
+  await app.job("make-paper");
+
+  const { html } = await page(app);
+  const bar = html.slice(html.indexOf('<nav class="topics"'), html.indexOf("</nav>", html.indexOf('<nav class="topics"')));
+  const targets = [...bar.matchAll(/href="#([^"]+)"/g)].map(([, id]) => id);
+  expect(targets).toEqual(["must-know", "lakeside", "cycling", "space", "open-source"]);
+  for (const id of targets) expect(html).toContain(`<section id="${id}"`);
 });
