@@ -7,6 +7,7 @@
     "make-paper": "bun src/main.ts make-paper",
     "dry-run": "bun src/main.ts dry-run",
     "revise-profile": "bun src/main.ts revise-profile",
-    "test": "bun test"
+    "test": "bun test",
+    "prototype": "bun --watch src/serve.prototype.ts"
   }
 }
