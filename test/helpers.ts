@@ -76,7 +76,11 @@ export function recordedFeeds(options: { down?: string[]; answers?: Record<strin
   return { feeds, requested };
 }
 
-export function build(options: { engine?: Engine; feeds?: Feeds; now?: Date; seed?: string | null; db?: Database } = {}) {
+/** Sign-in names: the owner, whose Feedback counts, and another Household member. */
+export const OWNER = "alex";
+export const PARTNER = "sam";
+
+export function build(options: { engine?: Engine; feeds?: Feeds; now?: Date; seed?: string | null; db?: Database; owner?: string | null } = {}) {
   const lines: string[] = [];
   const app = createApp({
     db: options.db ?? new Database(":memory:"),
@@ -84,15 +88,36 @@ export function build(options: { engine?: Engine; feeds?: Feeds; now?: Date; see
     feeds: options.feeds ?? recordedFeeds().feeds,
     now: () => options.now ?? MORNING,
     seedProfile: options.seed === undefined ? SEED : options.seed,
+    owner: options.owner === undefined ? OWNER : options.owner,
     print: (line) => lines.push(line),
   });
   return { app, output: () => lines.join("\n") };
 }
 
-export async function page(app: ReturnType<typeof createApp>, path = "/") {
-  const response = await app.fetch(new Request(`http://paper.test${path}`));
-  return { status: response.status, html: await response.text() };
+type App = ReturnType<typeof createApp>;
+/** The header the Sign-in sets; no `user` is a request without it. */
+const signedIn = (user?: string): Record<string, string> => (user ? { "remote-user": user } : {});
+
+export async function page(app: App, path = "/", user?: string) {
+  const response = await app.fetch(new Request(`http://paper.test${path}`, { headers: signedIn(user) }));
+  return { status: response.status, html: await response.text(), location: response.headers.get("location") };
 }
+
+/** A form post, as the page's forms send it without JS. */
+export async function post(app: App, path: string, form: Record<string, string>, user?: string) {
+  const response = await app.fetch(
+    new Request(`http://paper.test${path}`, {
+      method: "POST",
+      headers: { ...signedIn(user), accept: "text/html", "content-type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(form),
+    }),
+  );
+  return { status: response.status, location: response.headers.get("location") };
+}
+
+/** The paths of the forms and links on a page, in order, matching `pattern`. */
+export const paths = (html: string, pattern: RegExp) =>
+  [...html.matchAll(/(?:action|href)="([^"]+)"/g)].map(([, path]) => path!).filter((path) => pattern.test(path));
 
 /** The page's text as a reader sees it: tags dropped, entities decoded, whitespace collapsed. */
 export const plain = (html: string) =>

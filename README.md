@@ -2,7 +2,7 @@
 
 A short daily news paper of about ten items that Claude picks from the web, served as a small Bun app.
 
-Each morning the app gives Claude the date and the reader's Interest profile and asks for structured items. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper then opens with 2–3 Must-know stories, followed by the rest grouped by Topic. The words used here are defined in [CONTEXT.md](CONTEXT.md).
+Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper then opens with 2–3 Must-know stories, followed by the rest grouped by Topic. The words used here are defined in [CONTEXT.md](CONTEXT.md).
 
 TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No dependencies and no build step.
 
@@ -12,7 +12,7 @@ You need [Bun](https://bun.sh) and the [Claude Code CLI](https://code.claude.com
 
 ```sh
 bun src/main.ts make-paper   # make today's paper and save it (exit 1 if no paper could be made)
-bun src/main.ts serve        # serve today's paper on $PORT
+bun src/main.ts serve        # serve the paper on $PORT: today's at /, the archive at /archive, a past one at /archive/YYYY-MM-DD
 bun src/main.ts dry-run      # make one real paper, print it, save nothing
 ```
 
@@ -35,10 +35,23 @@ Topics, roughly in order of interest:
 | `MORNING_PAPER_DB` | `data/morning-paper.sqlite` | The SQLite database |
 | `MORNING_PAPER_SEED` | `data/seed-profile.txt` | Seed Interest profile, read only while the database has none |
 | `MORNING_PAPER_TOKEN_FILE` | `data/claude-token` | A `claude setup-token` token, passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. If the file is missing, Claude Code uses its own login. |
+| `MORNING_PAPER_OWNER` | none | The owner's Sign-in name. Only this reader gets 👍/👎 and the Note box, and only their Feedback is recorded. Unset, nobody's is. |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where `serve` listens |
 | `TZ` | the system's | The paper's day is the local date in this time zone |
 
 Every run of `claude -p` uses Claude Opus 5.5 at effort high, runs from an empty directory, and has MCP servers, skills, plugins, hooks and CLAUDE.md switched off. A run takes a few minutes. Claude Code reports its cost at API prices, roughly $1 a paper, and the paper shows that figure in its footer. On a Claude plan login, the run uses the plan's allowance instead and isn't billed.
+
+### Who's reading
+
+The app expects a sign-in proxy in front of it that sets the `Remote-User` header to the signed-in name and drops any `Remote-User` the browser sent. It trusts that header, so keep the port reachable only through the proxy.
+
+The reader named by `MORNING_PAPER_OWNER` is the owner and gives Feedback:
+
+- 👍/👎 on each item post to `/papers/<id>/items/<n>/vote`. The latest vote on an item is the one that stands.
+- Each item's link is `/papers/<id>/items/<n>/open`. It redirects to the article stored with that item, and records an open when the owner clicks it.
+- A Note posts to `/papers/<id>/note`. Notes not yet applied go into the next morning's prompt, and count as applied once that paper is saved.
+
+Every other reader sees the same paper with no buttons and no Note box, and their opens record nothing. The page works without JS. With JS a tap saves in the background. Every Feedback event is kept with who gave it and when.
 
 ## Dry-run
 

@@ -52,6 +52,7 @@ const app = createApp({
   now: () => new Date(),
   seedProfile: existsSync(seedPath) ? readFileSync(seedPath, "utf8") : null,
   print: (line) => console.log(line),
+  owner: env.MORNING_PAPER_OWNER || null,
 });
 
 if (command === "serve") {

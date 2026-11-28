@@ -1,8 +1,8 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
-import { paperText, renderPaper, type PaperView } from "./page";
+import { paperText, renderArchive, renderPaper, type PaperView } from "./page";
 import { checkItems } from "./links";
-import { ITEM_SCHEMA, paperPrompt } from "./prompt";
+import { ITEM_SCHEMA, paperPrompt, type RecentStory } from "./prompt";
 import { readFeeds, type FeedLines } from "./feeds";
 
 export type EngineRequest = { prompt: string; schema: object };
@@ -37,7 +37,11 @@ export type Item = {
   mustKnow: boolean;
   summary: string;
   whyItMatters: string;
+  /** Claude's answer only: the id of the earlier item this is an Update of. */
+  updateOf?: string | null;
 };
+/** An Item as the paper keeps it; `update` is the earlier item it continues, when it's an Update. */
+export type PaperItem = Omit<Item, "updateOf"> & { update: { id: string; headline: string } | null };
 
 /** Fewer items than this, after the link check, is no paper: a slow day still has four stories worth reading. */
 const MIN_ITEMS = 4;
@@ -53,6 +57,26 @@ export type AppDeps = {
   /** The seed Interest profile, imported only while the app has none. */
   seedProfile: string | null;
   print: (line: string) => void;
+  /** The owner's Sign-in name: only their Feedback counts. Null when nobody is the owner. */
+  owner: string | null;
+};
+
+/** Votes are kept as events: an item's latest vote is the one that stands. */
+export type Vote = "up" | "down";
+export type FeedbackEvent = {
+  kind: Vote | "open" | "note";
+  who: string;
+  /** When it was given, as an ISO timestamp. */
+  at: string;
+  /** The date of the paper it was given on. */
+  date: string;
+  /** The Note's text; null for the other kinds. */
+  text: string | null;
+  /** The item it was about; null for a Note. */
+  headline: string | null;
+  topic: string | null;
+  url: string | null;
+  mustKnow: boolean;
 };
 
 function migrate(db: Database) {
@@ -64,9 +88,25 @@ function migrate(db: Database) {
     paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER NOT NULL,
     headline TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, topic TEXT NOT NULL,
     must_know INTEGER NOT NULL, summary TEXT NOT NULL, why TEXT NOT NULL)`);
+  // Added after the first papers: the earlier item an Update continues, its headline kept so the paper reads as it was.
+  const columns = (db.query("PRAGMA table_info(items)").all() as { name: string }[]).map((c) => c.name);
+  if (!columns.includes("update_of")) {
+    db.run("ALTER TABLE items ADD COLUMN update_of TEXT");
+    db.run("ALTER TABLE items ADD COLUMN update_headline TEXT");
+  }
+  db.run(`CREATE TABLE IF NOT EXISTS feedback (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'open', 'note')),
+    paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER, text TEXT,
+    who TEXT NOT NULL, at TEXT NOT NULL, applied_at TEXT)`);
   db.run(`CREATE TABLE IF NOT EXISTS feed_lines (
     paper_id INTEGER PRIMARY KEY REFERENCES papers(id), json TEXT NOT NULL)`);
 }
+
+/** After a form post: a page load gets sent back to the page, the page's own script just gets an answer. */
+const done = (request: Request, back: string) =>
+  request.headers.get("accept")?.includes("text/html")
+    ? new Response(null, { status: 303, headers: { location: back } })
+    : new Response(null, { status: 204 });
 
 /** The paper's date: the local calendar day of `now`. */
 const dayOf = (now: Date) =>
@@ -88,10 +128,10 @@ export function createApp(deps: AppDeps) {
     const now = deps.now();
     const text = profile();
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
-    const [run, feeds] = await Promise.all([
-      deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA }),
-      readFeeds(deps.feeds, now),
-    ]);
+    const recent = recentStories(now);
+    const notes = unappliedNotes();
+    const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text) });
+    const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
     for (const problem of feeds.problems) deps.print(problem);
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
@@ -99,56 +139,200 @@ export function createApp(deps: AppDeps) {
     if (kept.length < MIN_ITEMS) {
       throw new PaperFailed(`only ${kept.length} item${kept.length === 1 ? "" : "s"} passed the link check, ${MIN_ITEMS} are needed.`);
     }
-    return { paper: { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines: feeds.lines, items: kept }, run };
+    const byId = new Map(recent.map((story) => [story.id, story]));
+    const items = kept.map(({ updateOf, ...item }): PaperItem => {
+      const earlier = updateOf ? byId.get(updateOf) : undefined;
+      if (updateOf && !earlier) deps.print(`Not an Update: ${item.headline} names ${updateOf}, which no recent paper has.`);
+      return { ...item, update: earlier ? { id: earlier.id, headline: earlier.headline } : null };
+    });
+    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines: feeds.lines, items };
+    return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 
-  function save(paper: PaperView) {
+  /** Notes no saved paper has been asked with yet. */
+  function unappliedNotes() {
+    return db.query("SELECT id, text FROM feedback WHERE kind = 'note' AND applied_at IS NULL ORDER BY id").all() as { id: number; text: string }[];
+  }
+
+  /** Saves the paper; the Notes it was asked with count as applied from then on. */
+  function save(paper: PaperView, noteIds: number[]) {
     db.transaction(() => {
+      const applied = db.query("UPDATE feedback SET applied_at = ? WHERE id = ?");
+      for (const id of noteIds) applied.run(paper.madeAt, id);
       const { id } = db
         .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
         .get(paper.date, paper.madeAt, paper.costUsd) as { id: number };
       const insert = db.query(
-        "INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        `INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why, update_of, update_headline)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       paper.items.forEach((item, i) =>
-        insert.run(id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters),
+        insert.run(
+          id, i, item.headline, item.source, item.url, item.topic, item.mustKnow ? 1 : 0, item.summary, item.whyItMatters,
+          item.update?.id ?? null, item.update?.headline ?? null,
+        ),
       );
       if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify(paper.lines));
     })();
   }
 
-  function todaysPaper(): PaperView | null {
+  /** The stories covered by the papers of the week before `now`, newest paper first. */
+  function recentStories(now: Date): RecentStory[] {
+    const weekAgo = dayOf(new Date(now.getTime() - 7 * 24 * 3600 * 1000));
+    const dates = db
+      .query("SELECT DISTINCT date FROM papers WHERE date >= ? AND date < ? ORDER BY date DESC")
+      .all(weekAgo, dayOf(now)) as { date: string }[];
+    return dates.flatMap(({ date }) =>
+      paperOn(date)!.items.map((item, i) => ({ id: `${date}/${i + 1}`, headline: item.headline, source: item.source })),
+    );
+  }
+
+  /** The owner's standing vote on each item of a paper, by position. */
+  function votes(paperId: number) {
+    const rows = db
+      .query(
+        `SELECT position, kind FROM feedback WHERE paper_id = ? AND kind IN ('up', 'down')
+         AND id IN (SELECT MAX(id) FROM feedback WHERE paper_id = ? AND kind IN ('up', 'down') GROUP BY position)`,
+      )
+      .all(paperId, paperId) as { position: number; kind: Vote }[];
+    return new Map(rows.map((row) => [row.position, row.kind]));
+  }
+
+  function notesOn(paperId: number) {
+    return (db.query("SELECT text FROM feedback WHERE kind = 'note' AND paper_id = ? ORDER BY id").all(paperId) as { text: string }[])
+      .map((row) => row.text);
+  }
+
+  function storedPaper(paperId: number) {
+    return db.query("SELECT date FROM papers WHERE id = ?").get(paperId) as { date: string } | null;
+  }
+
+  function storedItem(paperId: number, position: number) {
+    return db.query("SELECT url FROM items WHERE paper_id = ? AND position = ?").get(paperId, position) as { url: string } | null;
+  }
+
+  function record(kind: Vote | "open" | "note", paperId: number, position: number | null, who: string, text: string | null = null) {
+    db.query("INSERT INTO feedback (kind, paper_id, position, text, who, at) VALUES (?, ?, ?, ?, ?, ?)").run(
+      kind, paperId, position, text, who, deps.now().toISOString(),
+    );
+  }
+
+  /** The page a paper is read on: today's at /, any other in the archive. */
+  const pageOf = (date: string) => (date === dayOf(deps.now()) ? "/" : `/archive/${date}`);
+
+  /** The paper of a day: the last one made that day. */
+  function paperOn(date: string): (PaperView & { id: number }) | null {
     const paper = db
       .query("SELECT id, date, made_at AS madeAt, cost_usd AS costUsd FROM papers WHERE date = ? ORDER BY id DESC LIMIT 1")
-      .get(dayOf(deps.now())) as { id: number; date: string; madeAt: string; costUsd: number | null } | null;
+      .get(date) as { id: number; date: string; madeAt: string; costUsd: number | null } | null;
     if (!paper) return null;
     const items = db
       .query(
-        `SELECT headline, source, url, topic, must_know AS mustKnow, summary, why AS whyItMatters
+        `SELECT headline, source, url, topic, must_know AS mustKnow, summary, why AS whyItMatters,
+           update_of AS updateOf, update_headline AS updateHeadline
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
-      .all(paper.id) as (Item & { mustKnow: number })[];
+      .all(paper.id) as (Item & { mustKnow: number; updateOf: string | null; updateHeadline: string | null })[];
     const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
     return {
       ...paper,
       lines: lines ? (JSON.parse(lines.json) as FeedLines) : null,
-      items: items.map((item) => ({ ...item, mustKnow: item.mustKnow === 1 })),
+      items: items.map(({ updateOf, updateHeadline, ...item }) => ({
+        ...item,
+        mustKnow: item.mustKnow === 1,
+        update: updateOf ? { id: updateOf, headline: updateHeadline ?? "" } : null,
+      })),
     };
   }
 
   return {
     async fetch(request: Request): Promise<Response> {
-      const { pathname } = new URL(request.url);
-      if (request.method !== "GET" || pathname !== "/") return new Response("Not found", { status: 404 });
-      return new Response(renderPaper(todaysPaper()), { headers: { "content-type": "text/html; charset=utf-8" } });
+      const url = new URL(request.url);
+      const { pathname } = url;
+      const notFound = new Response("Not found", { status: 404 });
+      const html = (body: string) => new Response(body, { headers: { "content-type": "text/html; charset=utf-8" } });
+      const user = request.headers.get("remote-user") || null;
+      const isOwner = deps.owner !== null && user === deps.owner;
+      const ownerView = (paper: { id: number } | null) => (isOwner && paper ? { votes: votes(paper.id), notes: notesOn(paper.id) } : null);
+
+      if (request.method === "POST") {
+        // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
+        const origin = request.headers.get("origin");
+        if (origin !== null && URL.parse(origin)?.host !== url.host) return new Response("Cross-site post refused.", { status: 403 });
+
+        const vote = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/vote$/);
+        if (vote) {
+          const [paperId, position] = [Number(vote[1]), Number(vote[2])];
+          const paper = storedPaper(paperId);
+          if (!paper || !storedItem(paperId, position)) return notFound;
+          if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
+          const value = (await request.formData()).get("vote");
+          if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
+          record(value, paperId, position, user!);
+          return done(request, `${pageOf(paper.date)}#item-${position + 1}`);
+        }
+
+        const note = pathname.match(/^\/papers\/(\d+)\/note$/);
+        if (note) {
+          const paperId = Number(note[1]);
+          const paper = storedPaper(paperId);
+          if (!paper) return notFound;
+          if (!isOwner) return new Response("Only the owner's Feedback counts.", { status: 403 });
+          const text = String((await request.formData()).get("note") ?? "").trim();
+          if (text) record("note", paperId, null, user!, text);
+          return done(request, `${pageOf(paper.date)}#note`);
+        }
+        return notFound;
+      }
+
+      if (request.method !== "GET") return notFound;
+
+      const open = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/open$/);
+      if (open) {
+        const [paperId, position] = [Number(open[1]), Number(open[2])];
+        const item = storedItem(paperId, position);
+        if (!item) return notFound;
+        if (isOwner) record("open", paperId, position, user!);
+        return new Response(null, { status: 302, headers: { location: item.url, "referrer-policy": "no-referrer" } });
+      }
+
+      if (pathname === "/") {
+        const today = dayOf(deps.now());
+        const latest = db.query("SELECT MAX(date) AS date FROM papers WHERE date < ?").get(today) as { date: string | null };
+        const paper = paperOn(today);
+        return html(renderPaper(paper, latest.date, ownerView(paper)));
+      }
+      if (pathname === "/archive") {
+        const papers = db.query("SELECT DISTINCT date FROM papers ORDER BY date DESC").all() as { date: string }[];
+        return html(renderArchive(papers.map(({ date }) => ({ date, items: paperOn(date)!.items.length }))));
+      }
+      const date = pathname.match(/^\/archive\/(\d{4}-\d{2}-\d{2})$/)?.[1];
+      const paper = date ? paperOn(date) : null;
+      return paper ? html(renderPaper(paper, null, ownerView(paper))) : notFound;
+    },
+
+    /** Every Feedback event, oldest first, with the item it was about: what the weekly revision reads. */
+    feedback(): FeedbackEvent[] {
+      return db
+        .query(
+          `SELECT f.kind, f.who, f.at, f.text, p.date, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
+           FROM feedback f JOIN papers p ON p.id = f.paper_id
+           LEFT JOIN items i ON i.paper_id = f.paper_id AND i.position = f.position
+           ORDER BY f.id`,
+        )
+        .all()
+        .map((row) => {
+          const event = row as FeedbackEvent & { mustKnow: number | null };
+          return { ...event, mustKnow: event.mustKnow === 1 };
+        });
     },
 
     /** Runs a command; the result is the process exit code. */
     async job(name: "make-paper" | "dry-run"): Promise<number> {
       try {
-        const { paper, run } = await makePaper();
+        const { paper, run, noteIds } = await makePaper();
         if (name === "dry-run") deps.print(paperText(paper));
-        else save(paper);
+        else save(paper, noteIds);
         const what = name === "dry-run" ? "Dry-run, nothing saved" : "Saved";
         deps.print(`${what}: the paper for ${paper.date}, ${paper.items.length} items.`);
         if (run.costUsd !== null) deps.print(`Cost: $${run.costUsd.toFixed(2)} at API prices`);
