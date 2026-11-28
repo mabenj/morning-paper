@@ -11,10 +11,20 @@ TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No d
 You need [Bun](https://bun.sh) and the [Claude Code CLI](https://code.claude.com), logged in or with a token (see below).
 
 ```sh
-bun src/main.ts make-paper   # make today's paper and save it (exit 1 if no paper could be made)
+bun src/main.ts make-paper   # make today's paper and save it
 bun src/main.ts serve        # serve the paper on $PORT: today's at /, the archive at /archive, a past one at /archive/YYYY-MM-DD
 bun src/main.ts dry-run      # make one real paper, print it, save nothing
+bun src/main.ts check-login  # check that Claude's login has more than ten days left
 ```
+
+The jobs exit with:
+
+| Code | Meaning |
+|---|---|
+| 0 | Done |
+| 1 | No paper could be made (the engine failed, or too few items passed the link check) |
+| 2 | Unknown command |
+| 3 | Claude's login needs the owner: it was rejected, is missing, or ends within ten days. The last line printed says why and links the login page. |
 
 The first run imports the seed Interest profile from `MORNING_PAPER_SEED`. Once the app has a profile, it ignores the seed. The profile is plain text that names the Topics, for example:
 
@@ -34,7 +44,8 @@ Topics, roughly in order of interest:
 |---|---|---|
 | `MORNING_PAPER_DB` | `data/morning-paper.sqlite` | The SQLite database |
 | `MORNING_PAPER_SEED` | `data/seed-profile.txt` | Seed Interest profile, read only while the database has none |
-| `MORNING_PAPER_TOKEN_FILE` | `data/claude-token` | A `claude setup-token` token, passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. If the file is missing, Claude Code uses its own login. |
+| `MORNING_PAPER_TOKEN_FILE` | `data/claude-token` | A `claude setup-token` token, passed to Claude Code as `CLAUDE_CODE_OAUTH_TOKEN`. The login page writes it (mode 0600) and the date it was made to `<file>.made`. If the file is missing, Claude Code uses its own login. |
+| `MORNING_PAPER_URL` | none | The address readers open the app at, such as `https://news.example`. The jobs' messages link the login page under it. Unset, they print the bare path `/claude-login`. |
 | `MORNING_PAPER_OWNER` | none | The owner's Sign-in name. Only this reader gets 👍/👎 and the Note box, and only their Feedback is recorded. Unset, nobody's is. |
 | `PORT`, `HOST` | `8080`, `0.0.0.0` | Where `serve` listens |
 | `TZ` | the system's | The paper's day is the local date in this time zone |
@@ -51,7 +62,22 @@ The reader named by `MORNING_PAPER_OWNER` is the owner and gives Feedback:
 - Each item's link is `/papers/<id>/items/<n>/open`. It redirects to the article stored with that item, and records an open when the owner clicks it.
 - A Note posts to `/papers/<id>/note`. Notes not yet applied go into the next morning's prompt, and count as applied once that paper is saved.
 
-Every other reader sees the same paper with no buttons and no Note box, and their opens record nothing. The page works without JS. With JS a tap saves in the background. Every Feedback event is kept with who gave it and when.
+Only the owner gets the Claude login page (see below). Every other reader sees the same paper with no buttons and no Note box, and their opens record nothing. The page works without JS. With JS a tap saves in the background. Every Feedback event is kept with who gave it and when.
+
+## Claude's login
+
+The app runs Claude Code on a `claude setup-token` token, which lasts a year. The owner makes one from a phone at `/claude-login`:
+
+1. **Log in** (a post to `/claude-login/start`) starts `claude setup-token` in a pseudo-terminal and shows the claude.ai link it prints.
+2. The owner opens the link, approves on claude.ai, and pastes the code it shows into the page (a post to `/claude-login/code`).
+3. The app types the code, reads the token Claude Code prints, and saves it to `MORNING_PAPER_TOKEN_FILE`. The next run uses it.
+
+One attempt runs at a time. An attempt not finished within ten minutes is stopped, and a wrong code ends it; either way the page offers a fresh start with a new link. The token is never printed or shown. Only the owner gets the page, and the posts are refused from another site's page. Every other reader gets 403.
+
+Two things tell the owner to come back:
+
+- A run that Claude Code refuses for its login (missing, invalid or expired) exits 3 and prints `No paper: Claude's login was rejected: <Claude Code's reason>. Log in at <MORNING_PAPER_URL>/claude-login`.
+- `check-login` exits 3 when there's no token (`No Claude login yet. Log in at …/claude-login`) or when its year ends within ten days (`Claude's login ends on <day>, in <n> days. Log in again at …/claude-login`). Otherwise it prints the end date and exits 0. Run it daily. A token put in the file by hand, without the `.made` file, counts from the file's own date.
 
 ## Dry-run
 
@@ -67,7 +93,7 @@ This makes one real paper and uses one paper's worth of allowance. It prints the
 bun test
 ```
 
-The tests build the whole app with the engine and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. Running them costs nothing: no network, no Claude.
+The tests build the whole app with the engine, `claude setup-token` and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. A rejected login replays `test/fixtures/login-rejected.stream.jsonl` and `not-logged-in.stream.jsonl`, trimmed recordings of real runs with a bad token and with none. Running them costs nothing: no network, no Claude.
 
 ## Docker
 
