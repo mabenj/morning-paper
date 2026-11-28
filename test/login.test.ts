@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -13,6 +14,21 @@ test("a run rejected for Claude's login fails with its own exit code and a link 
 
   expect(await app.job("make-paper")).toBe(NEEDS_LOGIN);
   expect(output()).toContain("Claude's login was rejected");
+  expect(output()).toContain("Log in at https://news.example/claude-login");
+});
+
+test("a profile revision rejected for Claude's login fails the same way", async () => {
+  const db = new Database(":memory:");
+  const made = build({ db }).app;
+  await made.job("make-paper");
+  // A Topic item: Must-know Feedback isn't learned from, so it wouldn't make a week to revise.
+  const form = paths((await page(made, "/", OWNER)).html, /\/items\/3\/vote$/)[0];
+  await post(made, form!, { vote: "up" }, OWNER);
+
+  const { app, output } = build({ db, engine: fakeEngine(failedRun("login-rejected")).engine });
+
+  expect(await app.job("revise-profile")).toBe(NEEDS_LOGIN);
+  expect(output()).toContain("Profile not revised: Claude's login was rejected");
   expect(output()).toContain("Log in at https://news.example/claude-login");
 });
 

@@ -56,6 +56,7 @@ const MIN_ITEMS = 4;
 export class PaperFailed extends Error {}
 /** A run Claude refused for its login: only the owner can fix it, on the login page. */
 class LoginNeeded extends Error {}
+const rejected = (run: EngineRun) => `Claude's login was rejected: ${run.error?.replace(/\.$/, "")}.`;
 
 /** Exit codes of the jobs: no paper could be made, or the owner has to log in to Claude again. */
 export const NO_PAPER = 1;
@@ -201,6 +202,10 @@ export function createApp(deps: AppDeps) {
       return 0;
     }
     const run = await deps.engine.run({ prompt: revisionPrompt({ profile: current, feedback: week }), schema: REVISION_SCHEMA });
+    if (!run.ok && run.loginRejected) {
+      deps.print(`Profile not revised: ${rejected(run)} Log in at ${loginLink}`);
+      return NEEDS_LOGIN;
+    }
     if (!run.ok) return notRevised(`the engine failed: ${run.error}`);
     const answer = run.output as { profile?: unknown; reason?: unknown } | null;
     const [text, reason] = [answer?.profile, answer?.reason];
@@ -227,7 +232,7 @@ export function createApp(deps: AppDeps) {
     const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text) });
     const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
     for (const problem of feeds.problems) deps.print(problem);
-    if (!run.ok && run.loginRejected) throw new LoginNeeded(`Claude's login was rejected: ${run.error?.replace(/\.$/, "")}.`);
+    if (!run.ok && run.loginRejected) throw new LoginNeeded(rejected(run));
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
     for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);

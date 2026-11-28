@@ -23,7 +23,7 @@ The jobs exit with:
 | Code | Meaning |
 |---|---|
 | 0 | Done |
-| 1 | No paper could be made (the engine failed, or too few items passed the link check) |
+| 1 | No paper could be made (the engine failed, or too few items passed the link check), or the profile couldn't be revised |
 | 2 | Unknown command |
 | 3 | Claude's login needs the owner: it was rejected, is missing, or ends within ten days. The last line printed says why and links the login page. |
 
@@ -79,7 +79,7 @@ One attempt runs at a time. An attempt not finished within ten minutes is stoppe
 
 Two things tell the owner to come back:
 
-- A run that Claude Code refuses for its login (missing, invalid or expired) exits 3 and prints `No paper: Claude's login was rejected: <Claude Code's reason>. Log in at <MORNING_PAPER_URL>/claude-login`.
+- A run that Claude Code refuses for its login (missing, invalid or expired) exits 3 and prints `No paper: Claude's login was rejected: <Claude Code's reason>. Log in at <MORNING_PAPER_URL>/claude-login`. `revise-profile` does the same, starting `Profile not revised:`.
 - `check-login` exits 3 when there's no token (`No Claude login yet. Log in at …/claude-login`) or when its year ends within ten days (`Claude's login ends on <day>, in <n> days. Log in again at …/claude-login`). Otherwise it prints the end date and exits 0. Run it daily. A token put in the file by hand, without the `.made` file, counts from the file's own date.
 
 ### Feed lines
