@@ -25,6 +25,8 @@ article h3 a { color: inherit; text-decoration: none; }
 .summary { margin: 0 0 0.4rem; }
 .why { margin: 0 0 0.4rem; font-style: italic; }
 .more a { color: var(--link); font: 0.85rem/1.3 system-ui, sans-serif; }
+.lines { margin: 1rem 0 0; font: 0.9rem/1.45 system-ui, sans-serif; }
+.lines p { margin: 0 0 0.35rem; }
 `;
 
 const FAILED: Record<keyof FeedLines, string> = {
@@ -86,6 +88,7 @@ export function paperText(paper: PaperView) {
   const groups: [string, Item[]][] = [["Must-know", mustKnow], ...byTopic];
   return [
     `Morning paper, ${longDate(paper.date)}`,
+    ...(paper.lines ? ["", ...lineTexts(paper.lines)] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
   ].join("\n");
 }
