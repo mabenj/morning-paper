@@ -1,10 +1,11 @@
 // The Morning paper: makes today's paper with the engine, keeps it in SQLite and serves it.
 import type { Database } from "bun:sqlite";
-import { day, paperText, renderArchive, renderLogin, renderPaper, renderProfile, type PaperView } from "./page";
+import { paperText, renderArchive, renderLogin, renderPaper, renderProfile, type PaperView } from "./page";
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, type RecentStory } from "./prompt";
 import { readFeeds, type FeedLines } from "./feeds";
 import { createLogin, tokenDates, type StartLogin } from "./login";
+import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
 
 export type EngineRequest = { prompt: string; schema: object };
 export type EngineRun = {
@@ -61,8 +62,6 @@ const rejected = (run: EngineRun) => `Claude's login was rejected: ${run.error?.
 /** Exit codes of the jobs: no paper could be made, or the owner has to log in to Claude again. */
 export const NO_PAPER = 1;
 export const NEEDS_LOGIN = 3;
-
-const WEEK_MS = 7 * 24 * 3600 * 1000;
 
 export type AppDeps = {
   db: Database;
@@ -145,10 +144,6 @@ const done = (request: Request, back: string) =>
 
 /** A post's form fields; null when its body isn't a form. */
 const formOf = (request: Request) => request.formData().catch(() => null);
-
-/** The paper's date: the local calendar day of `now`. */
-const dayOf = (now: Date) =>
-  `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 
 export function createApp(deps: AppDeps) {
   const { db } = deps;
@@ -287,7 +282,7 @@ export function createApp(deps: AppDeps) {
 
   /** The stories covered by the papers of the week before `now`, newest paper first. */
   function recentStories(now: Date): RecentStory[] {
-    const weekAgo = dayOf(new Date(now.getTime() - 7 * 24 * 3600 * 1000));
+    const weekAgo = dayOf(new Date(now.getTime() - WEEK_MS));
     const dates = db
       .query("SELECT DISTINCT date FROM papers WHERE date >= ? AND date < ? ORDER BY date DESC")
       .all(weekAgo, dayOf(now)) as { date: string }[];
@@ -363,14 +358,14 @@ export function createApp(deps: AppDeps) {
     }
     const now = deps.now();
     // Whole calendar days, so the 5th to the 14th is 9 days whatever the hour.
-    const days = (Date.parse(dayOf(token.ends)) - Date.parse(dayOf(now))) / (24 * 3600 * 1000);
+    const days = (Date.parse(dayOf(token.ends)) - Date.parse(dayOf(now))) / DAY_MS;
     if (days > WARN_DAYS) {
-      deps.print(`Claude's login is good until ${day(token.ends)}.`);
+      deps.print(`Claude's login is good until ${localDay(token.ends)}.`);
       return 0;
     }
     const when = now >= token.ends
-      ? `ended on ${day(token.ends)}`
-      : `ends on ${day(token.ends)}, ${days === 0 ? "today" : `in ${days} day${days === 1 ? "" : "s"}`}`;
+      ? `ended on ${localDay(token.ends)}`
+      : `ends on ${localDay(token.ends)}, ${days === 0 ? "today" : `in ${days} day${days === 1 ? "" : "s"}`}`;
     deps.print(`Claude's login ${when}. Log in again at ${loginLink}`);
     return NEEDS_LOGIN;
   }

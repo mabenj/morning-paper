@@ -2,6 +2,7 @@
 // Figures go from the source's response to the line unchanged, apart from rounding for display,
 // and never pass through Claude. Each feed tries its primary source, then its backup.
 import type { Feeds } from "./app";
+import { dateWithoutYear, shortDate } from "./dates";
 
 /** One Feed line, and the credit its source asks for. */
 export type FeedLine = { text: string; credits: string[] };
@@ -283,19 +284,14 @@ async function ecbEurUsd(feeds: Feeds): Promise<Figure> {
   return { name: "EUR/USD", value: last[value]!, change: percent(Number(last[value]), Number(before[value])), date: last[day]!, note: "ECB" };
 }
 
-const longDay = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).replace(",", "");
-const shortDay = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-
 function marketsLine(indices: Figure[] | null, eurusd: Figure | null) {
   const figures = [...(indices ?? []), ...(eurusd ? [eurusd] : [])];
   const newest = figures.map((f) => f.date).sort().at(-1)!;
   const shown = figures.map(
-    (f) => `${f.name} ${f.value} ${f.change}` + [f.note, f.date === newest ? "" : shortDay(f.date)].filter(Boolean).map((n) => ` (${n})`).join(""),
+    (f) => `${f.name} ${f.value} ${f.change}` + [f.note, f.date === newest ? "" : shortDate(f.date)].filter(Boolean).map((n) => ` (${n})`).join(""),
   );
   const missing = [indices ? "" : "no index figures this morning", eurusd ? "" : "no EUR/USD rate this morning"].filter(Boolean);
-  return `Markets at the close on ${longDay(newest)}: ${shown.join(" · ")}${missing.length ? `; ${missing.join(", ")}` : ""}`;
+  return `Markets at the close on ${dateWithoutYear(newest)}: ${shown.join(" · ")}${missing.length ? `; ${missing.join(", ")}` : ""}`;
 }
 
 // ---- All feeds ----------------------------------------------------------------------------

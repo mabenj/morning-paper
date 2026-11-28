@@ -2,6 +2,7 @@
 import type { PaperItem, ProfileChange, Vote } from "./app";
 import type { FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
+import { dateWithoutYear, localDay, localDayAndTime, longDate } from "./dates";
 
 /** `lines` is null for a paper made before it had Feed lines. */
 export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[] };
@@ -98,7 +99,7 @@ const earlier = (id: string) => {
 function update(item: PaperItem) {
   if (!item.update) return "";
   const { date, href } = earlier(item.update.id);
-  return `\n  <p class="update"><strong>Update</strong> to <a href="${esc(href)}">${esc(item.update.headline)}</a> (${esc(shortDate(date))})</p>`;
+  return `\n  <p class="update"><strong>Update</strong> to <a href="${esc(href)}">${esc(item.update.headline)}</a> (${esc(dateWithoutYear(date))})</p>`;
 }
 
 /** The paper an item is drawn in: its saved id, if any, and what the owner sees. */
@@ -140,14 +141,6 @@ function sections(items: PaperItem[], ctx: ItemContext) {
     ...[...byTopic].map(([topic, group]) => `<section><h2>${esc(topic)}</h2>${list(group)}</section>`),
   ].join("\n");
 }
-
-const longDate = (date: string) =>
-  new Date(`${date}T12:00:00Z`)
-    .toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric", timeZone: "UTC" })
-    .replace(",", "");
-
-const shortDate = (date: string) =>
-  new Date(`${date}T12:00:00Z`).toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", timeZone: "UTC" }).replace(",", "");
 
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
@@ -202,19 +195,13 @@ ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT
 
 const PROFILE_LINK = `\n<p><a href="/profile">Your Interest profile and how it changed</a></p>`;
 
-const when = (at: string) => {
-  const d = new Date(at);
-  const day = d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
-  return `${day}, ${d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
-};
-
 const changeBy = (change: ProfileChange) =>
   change.kind === "seed" ? "Imported from the seed profile" : change.kind === "owner" ? `Edited by ${change.who}` : "Weekly revision";
 
 /** The owner's profile page: the Interest profile as text, a form to edit it, and every change to it. */
 export function renderProfile(profile: string | null, log: ProfileChange[]) {
   const entries = log.map(
-    (c) => `<li><p class="when">${esc(when(c.at))} · ${esc(changeBy(c))}</p>${c.reason ? `<p>${esc(c.reason)}</p>` : ""}
+    (c) => `<li><p class="when">${esc(localDayAndTime(new Date(c.at)))} · ${esc(changeBy(c))}</p>${c.reason ? `<p>${esc(c.reason)}</p>` : ""}
 <details><summary>The profile after this change</summary><pre>${esc(c.text.trim())}</pre></details></li>`,
   );
   return page(`<header><h1>Interest profile</h1><p>What the paper thinks you care about. Claude reads it every morning, and revises it each Sunday night from your Feedback.</p></header>
@@ -242,14 +229,10 @@ const OUTCOMES: Record<LoginOutcome, string> = {
   "no-link": "Claude Code didn't show a login link. Try again in a moment.",
 };
 
-/** A moment's local day, e.g. "Sunday 14 March 2027". */
-export const day = (date: Date) =>
-  date.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
-
 /** The owner's Claude login page: the state of the saved login, and either a link and code box or a start button. */
 export function renderLogin(view: { link: string | null; outcome: LoginOutcome | null; token: TokenDates | null }) {
   const status = view.token
-    ? `Claude's login was made on ${esc(day(view.token.made))} and is good until ${esc(day(view.token.ends))}.`
+    ? `Claude's login was made on ${esc(localDay(view.token.made))} and is good until ${esc(localDay(view.token.ends))}.`
     : "There is no Claude login yet, so no paper can be made.";
   const said = view.outcome ? `<p class="outcome"><strong>${esc(OUTCOMES[view.outcome])}</strong></p>` : "";
   const steps = view.link

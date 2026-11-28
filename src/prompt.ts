@@ -1,5 +1,6 @@
 // What Claude is asked each morning and each Sunday night, and the shapes its answers must take.
 import type { FeedbackEvent } from "./app";
+import { DAY_MS, localDay } from "./dates";
 
 export const ITEM_SCHEMA = {
   type: "object",
@@ -30,8 +31,8 @@ export const ITEM_SCHEMA = {
   },
 };
 
-const longDate = (day: Date) =>
-  day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
+/** Text on one line: a Note's line breaks become spaces. */
+const oneLine = (text: string) => text.trim().replace(/\s*\n\s*/g, " ");
 
 /** A story an earlier paper covered; `id` is its date and place in that paper, as in "2026-03-13/2". */
 export type RecentStory = { id: string; headline: string; source: string };
@@ -42,7 +43,7 @@ const notesSection = (notes: string[]) =>
     ? `\n\nThe reader left these Notes since the last paper. They are the reader's own instructions: follow them from this paper on.
 
 <notes>
-${notes.map((note) => `- ${note.trim().replace(/\s*\n\s*/g, " ")}`).join("\n")}
+${notes.map((note) => `- ${oneLine(note)}`).join("\n")}
 </notes>`
     : "";
 
@@ -51,10 +52,10 @@ export function paperPrompt(options: { now: Date; profile: string; recent: Recen
   const history = recent.length
     ? recent.map((story) => `[${story.id}] ${story.headline} (${story.source})`).join("\n")
     : "No stories covered in the last week.";
-  const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
-  return `You are the editor of a personal Morning paper. Today is ${longDate(now)}. The reader has about five minutes.
+  const yesterday = new Date(now.getTime() - DAY_MS);
+  return `You are the editor of a personal Morning paper. Today is ${localDay(now)}. The reader has about five minutes.
 
-Find the news published or developed since yesterday morning (${longDate(yesterday)}) and pick about 10 items. Use web search and web fetch to find and check stories. Only use freely readable sources (no paywalls), prefer trustworthy high-quality outlets and avoid content farms and tabloids. Write every summary in English even when the source is in another language.
+Find the news published or developed since yesterday morning (${localDay(yesterday)}) and pick about 10 items. Use web search and web fetch to find and check stories. Only use freely readable sources (no paywalls), prefer trustworthy high-quality outlets and avoid content farms and tabloids. Write every summary in English even when the source is in another language.
 
 The reader's Interest profile, which names the Topics:
 
@@ -105,7 +106,7 @@ function feedbackLines(feedback: FeedbackEvent[]) {
     const key = `${e.paperId}/${e.position}`;
     if (e.kind === "up" || e.kind === "down") votes.set(key, e);
     else if (e.kind === "open") opens.set(key, { event: e, times: (opens.get(key)?.times ?? 0) + 1 });
-    else if (e.text) notes.push(`Note (${e.date}): ${e.text.trim().replace(/\s*\n\s*/g, " ")}`);
+    else if (e.text) notes.push(`Note (${e.date}): ${oneLine(e.text)}`);
   }
   return [
     ...[...votes.values()].map((e) => `${e.kind === "up" ? "👍" : "👎"} ${about(e)}`),
