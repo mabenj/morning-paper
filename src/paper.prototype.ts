@@ -378,12 +378,289 @@ ${noteForm(paper, owner, "Note to the editor", "Tell the next papers what you wa
   return doc(MARGIN, body, owner);
 }
 
+// ─── Shared by the B family: a stable hue per Topic, so a Topic keeps its colour day to day. ───
+
+const HUES = [212, 28, 158, 346, 276, 48, 190, 8, 122, 248];
+// Prototype shortcut: each render sets the paper's Topics, and a Topic's hue is its place among them, so none clash.
+let topicOrder: string[] = [];
+const useTopics = (paper: PaperView) => { topicOrder = [...new Set(paper.items.map((i) => i.topic))]; };
+const hue = (topic: string) => HUES[Math.max(0, topicOrder.indexOf(topic)) % HUES.length]!;
+const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const change = (m: { change: string }) => m.change.replace("-", "−");
+const short = (name: string) => name.replace("OMX Helsinki 25", "OMXH25");
+
+const B_BASE = `
+:root { color-scheme: light dark; --bg: #f5f5f2; --card: #ffffff; --ink: #15171a; --soft: #3d4148; --muted: #6c717a; --line: #e5e5e0;
+  --accent: #2f5d50; --accent-soft: #e4eee9; --up: #1f7a4d; --down: #b3261e; --l: 42%; --s: 94%; }
+@media (prefers-color-scheme: dark) { :root { --bg: #101211; --card: #1a1d1b; --ink: #eceeea; --soft: #c5c9c4; --muted: #949a95; --line: #2a2e2b;
+  --accent: #8cc7ad; --accent-soft: #1d2b25; --up: #6fcf97; --down: #f28b82; --l: 72%; --s: 20%; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 16px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
+a { color: inherit; }
+.t { --tc: hsl(var(--h) 45% var(--l)); --tb: hsl(var(--h) 45% var(--s)); }
+.up { color: var(--up); } .down { color: var(--down); }
+.vote { display: flex; gap: 0.35rem; }
+.vote button { min-width: 2.6rem; min-height: 2.4rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; font-size: 1rem; cursor: pointer; }
+.vote button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.note { margin-top: 2rem; }
+.note h2 { margin: 0; font-size: 1.05rem; }
+.note p { margin: 0.2rem 0 0.7rem; color: var(--muted); font-size: 0.9rem; }
+.note textarea { width: 100%; min-height: 5rem; padding: 0.7rem; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+.note button { margin-top: 0.6rem; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font: inherit; font-weight: 600; cursor: pointer; }
+.profile-link a { color: var(--accent); }
+.foot { margin-top: 2.5rem; font-size: 0.78rem; color: var(--muted); text-align: center; }
+.foot nav { display: flex; justify-content: center; gap: 1.2rem; margin-bottom: 0.4rem; font-size: 0.9rem; color: var(--ink); }
+`;
+
+const footer = (paper: Paper, owner: OwnerView, credits: string[]) => `<div class="foot"><nav><a href="/archive">Archive</a>${owner ? `<a href="/profile">Profile</a>` : ""}</nav>
+<p>${esc(credits.length ? `Data: ${credits.join(" · ")}` : "")}</p>${paper.costUsd !== null ? `<p>Run cost $${paper.costUsd.toFixed(2)} at API prices.</p>` : ""}</div>`;
+
+// ─── B2 · Skim: B without the boxes. Headline and why-it-matters only; the summary opens on a tap. ───
+
+const SKIM = B_BASE + `
+.page { max-width: 40rem; margin: 0 auto; padding: 1.75rem 1.1rem 5rem; }
+header .date { margin: 0; font-size: 0.85rem; color: var(--muted); }
+header h1 { margin: 0.1rem 0 0; font-size: 1.85rem; line-height: 1.15; letter-spacing: -0.025em; }
+.stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0; margin: 1.3rem 0 0; border-block: 1px solid var(--line); }
+.stat { padding: 0.75rem 0.75rem 0.8rem 0; }
+.stat + .stat { padding-left: 0.75rem; border-left: 1px solid var(--line); }
+.stat dt { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+.stat dd { margin: 0.15rem 0 0; font-size: 1.3rem; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat dd small { display: block; margin-top: 0.1rem; font-size: 0.75rem; font-weight: 450; color: var(--muted); letter-spacing: 0; white-space: normal; line-height: 1.35; }
+.chips { position: sticky; top: 0; z-index: 2; display: flex; gap: 0.35rem; margin: 0 -1.1rem; padding: 0.7rem 1.1rem;
+  overflow-x: auto; scrollbar-width: none; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(10px); }
+.chips::-webkit-scrollbar { display: none; }
+.chips a { flex: none; display: flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.7rem; border-radius: 999px; font-size: 0.85rem; text-decoration: none; white-space: nowrap; background: var(--card); border: 1px solid var(--line); }
+.chips a::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--tc, var(--ink)); }
+.group { margin-top: 1.4rem; scroll-margin-top: 3.6rem; }
+.group > h2 { display: flex; align-items: center; gap: 0.5rem; margin: 0; padding-bottom: 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--tc, var(--ink)); }
+.group > h2 span { color: var(--muted); font-weight: 500; }
+.story { padding: 0.95rem 0 1rem; border-top: 1px solid var(--line); }
+.story .meta { margin: 0 0 0.25rem; font-size: 0.8rem; color: var(--muted); }
+.story h3 { margin: 0 0 0.3rem; font-size: 1.12rem; line-height: 1.3; letter-spacing: -0.012em; font-weight: 650; }
+.story h3 a { text-decoration: none; }
+.story .why { margin: 0; color: var(--soft); }
+.story .update { margin: 0 0 0.25rem; font-size: 0.78rem; font-weight: 600; color: var(--accent); }
+.story details { margin-top: 0.5rem; }
+.story summary { display: inline-flex; align-items: center; gap: 0.3rem; font-size: 0.85rem; font-weight: 600; color: var(--muted); cursor: pointer; list-style: none; }
+.story summary::-webkit-details-marker { display: none; }
+.story summary::after { content: "↓"; transition: transform 0.15s; }
+.story details[open] summary::after { transform: rotate(180deg); }
+.story details p { margin: 0.4rem 0 0; color: var(--soft); font-size: 0.95rem; }
+.story .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 0.6rem; }
+.story .read { font-size: 0.85rem; font-weight: 600; color: var(--accent); text-decoration: none; }
+`;
+
+function skim(paper: Paper, owner: OwnerView) {
+  useTopics(paper);
+  const f = feeds(paper);
+  const { mustKnow, byTopic } = grouped(paper.items);
+  const story = (it: Numbered, showTopic: boolean) => `<article class="story" id="item-${it.n}">
+<p class="meta">${esc(it.source)}${showTopic ? ` · ${esc(it.topic)}` : ""}</p>
+${it.update ? `<p class="update">Update · ${esc(it.update.headline)}</p>` : ""}<h3${lang(it)}><a href="${open(paper, it)}" rel="noopener noreferrer">${esc(it.headline)}</a></h3>
+<p class="why"${lang(it)}>${esc(it.whyItMatters)}</p>
+<details><summary>What happened</summary><p${lang(it)}>${esc(it.summary)}</p></details>
+<div class="actions"><a class="read" href="${open(paper, it)}" rel="noopener noreferrer">Read at ${esc(it.source)} ↗</a>${voteForm(paper, it, owner)}</div>
+</article>`;
+  const omx = f.markets[0];
+  const body = `<div class="page">
+<header><p class="date">${esc(longDate(paper.date))}</p><h1>${paper.items.length} stories, ${minutes(paper.items)} minutes</h1></header>
+${paper.lines ? `<dl class="stats">
+<div class="stat"><dt>${esc(f.place ?? "Weather")}</dt><dd>${esc(f.temp ?? "—")}<small>${esc(f.sky ?? "No forecast")}</small></dd></div>
+<div class="stat"><dt>Electricity</dt><dd>${esc(f.spotAvg ?? "—")}<small>c/kWh average, dearest ${esc(f.spotDear ?? "—")}</small></dd></div>
+<div class="stat"><dt>${omx ? esc(short(omx.name)) : "Markets"}</dt><dd class="${omx?.up ? "up" : "down"}">${omx ? esc(change(omx)) : "—"}<small>${f.markets.slice(1, 3).map((m) => `${esc(short(m.name))} ${esc(change(m))}`).join(", ")}</small></dd></div>
+</dl>` : ""}
+${owner?.thisWeek ? `<p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p>` : ""}
+<nav class="chips">${mustKnow.length ? `<a href="#must-know">Must-know</a>` : ""}${[...byTopic.keys()].map((t) => `<a class="t" style="--h:${hue(t)}" href="#${slug(t)}">${esc(t)}</a>`).join("")}</nav>
+${mustKnow.length ? `<section class="group" id="must-know"><h2>Must-know <span>${mustKnow.length}</span></h2>${mustKnow.map((it) => story(it, true)).join("\n")}</section>` : ""}
+${[...byTopic].map(([topic, list]) => `<section class="group t" style="--h:${hue(topic)}" id="${slug(topic)}"><h2>${esc(topic)} <span>${list.length}</span></h2>${list.map((it) => story(it, false)).join("\n")}</section>`).join("\n")}
+${noteForm(paper, owner, "Steer tomorrow's paper", "Tell the next papers what you want more or less of.")}
+${footer(paper, owner, f.credits)}
+</div>`;
+  return doc(SKIM, body, owner);
+}
+
+// ─── B3 · Sidebar: on a wide screen the day's figures and the Topics sit in a sticky left column. ───
+
+const SIDEBAR = B_BASE + `
+.shell { max-width: 72rem; margin: 0 auto; padding: 1.5rem 1rem 5rem; display: grid; gap: 1.5rem; }
+.shell > * { min-width: 0; }
+@media (min-width: 60rem) { .shell { grid-template-columns: 17rem 1fr; gap: 2.5rem; padding-top: 2.5rem; }
+  aside { position: sticky; top: 2.5rem; align-self: start; max-height: calc(100vh - 3rem); overflow: auto; } }
+aside .day { display: flex; align-items: baseline; gap: 0.6rem; }
+aside .day b { font-size: 3rem; line-height: 1; font-weight: 750; letter-spacing: -0.04em; }
+aside .day span { color: var(--muted); font-size: 0.9rem; line-height: 1.3; }
+aside .count { margin: 0.4rem 0 0; font-size: 0.85rem; color: var(--muted); }
+.panel { margin-top: 1rem; background: var(--card); border-radius: 16px; padding: 0.3rem 1rem; box-shadow: 0 1px 2px rgb(0 0 0 / 0.04); }
+.panel div { padding: 0.65rem 0; border-top: 1px solid var(--line); }
+.panel div:first-child { border-top: 0; }
+.panel dt { font-size: 0.72rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+.panel dd { margin: 0.1rem 0 0; font-size: 0.9rem; }
+.panel dd b { font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+.panel ul { margin: 0.2rem 0 0; padding: 0; list-style: none; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.panel li { display: flex; justify-content: space-between; }
+.topics { display: flex; gap: 0.35rem; margin: 1rem -1rem 0; padding: 0 1rem; overflow-x: auto; scrollbar-width: none; }
+.topics a { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; padding: 0.35rem 0.75rem; border-radius: 999px; background: var(--card); font-size: 0.85rem; text-decoration: none; white-space: nowrap; }
+.topics a::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--tc, var(--ink)); }
+.topics a span { color: var(--muted); }
+@media (min-width: 60rem) { .topics { flex-direction: column; margin: 1rem 0 0; padding: 0; overflow: visible; }
+  .topics a { border-radius: 10px; background: transparent; padding: 0.35rem 0.5rem; }
+  .topics a:hover { background: var(--card); }
+  .topics a span { margin-left: auto; } }
+.group { scroll-margin-top: 1rem; }
+.group + .group { margin-top: 1.8rem; }
+.group > h2 { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.7rem; font-size: 1.1rem; letter-spacing: -0.01em; }
+.group > h2::before { content: ""; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--tc, var(--ink)); }
+.cards { display: grid; gap: 0.75rem; }
+@media (min-width: 80rem) { .cards { grid-template-columns: 1fr 1fr; } }
+.card { display: flex; flex-direction: column; background: var(--card); border-radius: 18px; padding: 1.1rem 1.2rem 1rem; box-shadow: 0 1px 2px rgb(0 0 0 / 0.04), 0 6px 20px rgb(0 0 0 / 0.04); }
+.card .pill { align-self: flex-start; margin: 0 0 0.6rem; padding: 0.15rem 0.55rem; border-radius: 999px; font-size: 0.75rem; font-weight: 600; color: var(--tc); background: var(--tb); }
+.card .src { margin: 0 0 0.3rem; font-size: 0.8rem; color: var(--muted); }
+.card h3 { margin: 0 0 0.45rem; font-size: 1.15rem; line-height: 1.3; letter-spacing: -0.012em; font-weight: 650; }
+.card h3 a { text-decoration: none; }
+.card .summary { margin: 0 0 0.7rem; color: var(--soft); }
+.card .why { margin: auto 0 0; padding-left: 0.75rem; border-left: 3px solid var(--tc, var(--accent)); font-size: 0.92rem; }
+.card .update { margin: 0 0 0.3rem; font-size: 0.78rem; font-weight: 600; color: var(--accent); }
+.card .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 0.9rem; }
+.card .read { font-size: 0.85rem; font-weight: 600; text-decoration: none; }
+`;
+
+function sidebar(paper: Paper, owner: OwnerView) {
+  useTopics(paper);
+  const f = feeds(paper);
+  const { mustKnow, byTopic } = grouped(paper.items);
+  const d = new Date(`${paper.date}T12:00:00Z`);
+  const card = (it: Numbered, pill: boolean) => `<article class="card t" style="--h:${hue(it.topic)}" id="item-${it.n}">
+${pill ? `<p class="pill">${esc(it.topic)}</p>` : ""}<p class="src">${esc(it.source)}</p>
+${it.update ? `<p class="update">Update · ${esc(it.update.headline)}</p>` : ""}<h3${lang(it)}><a href="${open(paper, it)}" rel="noopener noreferrer">${esc(it.headline)}</a></h3>
+<p class="summary"${lang(it)}>${esc(it.summary)}</p>
+<p class="why"${lang(it)}>${esc(it.whyItMatters)}</p>
+<div class="actions"><a class="read" href="${open(paper, it)}" rel="noopener noreferrer">Read ↗</a>${voteForm(paper, it, owner)}</div>
+</article>`;
+  const body = `<div class="shell">
+<aside>
+<div class="day"><b>${d.getUTCDate()}</b><span>${esc(longDate(paper.date).split(" ")[0]!)}<br>${esc(d.toLocaleDateString("en-GB", { month: "long", year: "numeric", timeZone: "UTC" }))}</span></div>
+<p class="count">${paper.items.length} stories · about ${minutes(paper.items)} minutes</p>
+${paper.lines ? `<dl class="panel">
+<div><dt>${esc(f.place ?? "Weather")}</dt><dd><b>${esc(f.temp ?? "—")}</b> ${esc(f.sky ?? "")}</dd></div>
+<div><dt>Electricity</dt><dd><b>${esc(f.spotAvg ?? "—")}</b> c/kWh average · ${esc(f.spotRange ?? "")}, dearest ${esc(f.spotDear ?? "")}</dd></div>
+<div><dt>Markets</dt><dd><ul>${f.markets.map((m) => `<li><span>${esc(short(m.name))}</span><span class="${m.up ? "up" : "down"}">${esc(change(m))}</span></li>`).join("")}</ul></dd></div>
+</dl>` : ""}
+<nav class="topics">${mustKnow.length ? `<a href="#must-know">Must-know <span>${mustKnow.length}</span></a>` : ""}${[...byTopic].map(([t, l]) => `<a class="t" style="--h:${hue(t)}" href="#${slug(t)}">${esc(t)} <span>${l.length}</span></a>`).join("")}</nav>
+</aside>
+<main>
+${owner?.thisWeek ? `<p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p>` : ""}
+${mustKnow.length ? `<section class="group" id="must-know"><h2>Must-know</h2><div class="cards">${mustKnow.map((it) => card(it, true)).join("\n")}</div></section>` : ""}
+${[...byTopic].map(([topic, list]) => `<section class="group t" style="--h:${hue(topic)}" id="${slug(topic)}"><h2>${esc(topic)}</h2><div class="cards">${list.map((it) => card(it, false)).join("\n")}</div></section>`).join("\n")}
+${noteForm(paper, owner, "Steer tomorrow's paper", "Tell the next papers what you want more or less of.")}
+${footer(paper, owner, f.credits)}
+</main>
+</div>`;
+  return doc(SIDEBAR, body, owner);
+}
+
+// ─── B4 · Lead: news first. The top story as a dark hero card, the figures further down, Topics as lists. ───
+
+const LEAD = B_BASE + `
+.page { max-width: 44rem; margin: 0 auto; padding: 1.25rem 1rem 5rem; }
+.top { display: flex; justify-content: space-between; align-items: baseline; gap: 1rem; }
+.top b { font-size: 1rem; letter-spacing: -0.01em; }
+.top span { color: var(--muted); font-size: 0.85rem; text-align: right; }
+.weather { margin: 0.2rem 0 0; color: var(--muted); font-size: 0.85rem; }
+.hero { margin-top: 1.1rem; padding: 1.4rem 1.3rem 1.2rem; border-radius: 22px; background: #16201c; color: #f1f4f1; }
+@media (prefers-color-scheme: dark) { .hero { background: #24332c; } }
+.hero .kicker { margin: 0 0 0.6rem; font-size: 0.75rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: #9fd3bb; }
+.hero h2 { margin: 0 0 0.6rem; font-size: clamp(1.45rem, 5vw, 1.9rem); line-height: 1.18; letter-spacing: -0.025em; }
+.hero h2 a { text-decoration: none; }
+.hero .summary { margin: 0 0 0.8rem; color: #c9d3cd; }
+.hero .why { margin: 0; font-weight: 550; }
+.hero .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 1.1rem; }
+.hero .read { padding: 0.55rem 1rem; border-radius: 999px; background: #f1f4f1; color: #16201c; font-size: 0.85rem; font-weight: 650; text-decoration: none; }
+.hero .vote button { border-color: rgb(255 255 255 / 0.2); }
+.hero .vote button[aria-pressed="true"] { background: rgb(255 255 255 / 0.15); border-color: #9fd3bb; }
+.second { display: grid; gap: 0.7rem; margin-top: 0.7rem; }
+@media (min-width: 40rem) { .second { grid-template-columns: 1fr 1fr; } }
+.mini { display: flex; flex-direction: column; padding: 1rem 1.1rem; border-radius: 18px; background: var(--card); border-top: 4px solid var(--tc); }
+.mini .kicker { margin: 0 0 0.35rem; font-size: 0.72rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--tc); }
+.mini h3 { margin: 0 0 0.4rem; font-size: 1.05rem; line-height: 1.3; letter-spacing: -0.01em; }
+.mini h3 a { text-decoration: none; }
+.mini .why { margin: 0 0 0.8rem; font-size: 0.9rem; color: var(--soft); }
+.mini .actions { display: flex; align-items: center; justify-content: space-between; margin-top: auto; }
+.mini .src { font-size: 0.8rem; color: var(--muted); text-decoration: none; }
+.numbers { display: grid; grid-template-columns: 1fr 1.3fr; gap: 0.7rem; margin-top: 1.6rem; }
+.numbers h2 { grid-column: 1 / -1; margin: 0; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.num { padding: 0.9rem 1rem; border-radius: 16px; background: var(--card); }
+.num h3 { margin: 0; font-size: 0.75rem; color: var(--muted); font-weight: 600; }
+.num .big { margin: 0.2rem 0 0; font-size: 1.6rem; font-weight: 700; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
+.num .big small { font-size: 0.8rem; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+.num p { margin: 0.1rem 0 0; font-size: 0.82rem; color: var(--muted); }
+.num ul { margin: 0.3rem 0 0; padding: 0; list-style: none; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.num li { display: flex; justify-content: space-between; }
+.group { margin-top: 2rem; }
+.group > h2 { display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.2rem; font-size: 1.1rem; letter-spacing: -0.01em; }
+.group > h2::before { content: ""; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--tc); }
+.item { padding: 0.9rem 0; border-bottom: 1px solid var(--line); }
+.item:last-child { border-bottom: 0; }
+.item h3 { margin: 0 0 0.3rem; font-size: 1.08rem; line-height: 1.3; letter-spacing: -0.01em; font-weight: 650; }
+.item h3 a { text-decoration: none; }
+.item .summary { margin: 0 0 0.4rem; color: var(--soft); font-size: 0.95rem; }
+.item .why { margin: 0; font-size: 0.92rem; }
+.item .why b { color: var(--tc); }
+.item .update { margin: 0 0 0.25rem; font-size: 0.78rem; font-weight: 600; color: var(--accent); }
+.item .actions { display: flex; align-items: center; justify-content: space-between; margin-top: 0.55rem; }
+.item .src { font-size: 0.8rem; color: var(--muted); text-decoration: none; }
+`;
+
+function lead(paper: Paper, owner: OwnerView) {
+  useTopics(paper);
+  const f = feeds(paper);
+  const { mustKnow, byTopic } = grouped(paper.items);
+  const [first, ...rest] = mustKnow;
+  const read = (it: Numbered, cls: string, text: string) => `<a class="${cls}" href="${open(paper, it)}" rel="noopener noreferrer">${text}</a>`;
+  const body = `<div class="page">
+<div class="top"><b>Morning paper</b><span>${esc(longDate(paper.date))}</span></div>
+${f.temp ? `<p class="weather">${esc(f.place ?? "")} ${esc(f.temp)}, ${esc(f.sky ?? "")}</p>` : ""}
+${owner?.thisWeek ? `<p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p>` : ""}
+${first ? `<section class="hero" id="item-${first.n}">
+<p class="kicker">Must-know · ${esc(first.topic)}</p>
+<h2${lang(first)}><a href="${open(paper, first)}" rel="noopener noreferrer">${esc(first.headline)}</a></h2>
+<p class="summary"${lang(first)}>${esc(first.summary)}</p>
+<p class="why"${lang(first)}>${esc(first.whyItMatters)}</p>
+<div class="actions">${read(first, "read", `Read at ${esc(first.source)} ↗`)}${voteForm(paper, first, owner)}</div>
+</section>` : ""}
+${rest.length ? `<div class="second">${rest.map((it) => `<article class="mini t" style="--h:${hue(it.topic)}" id="item-${it.n}">
+<p class="kicker">Must-know · ${esc(it.topic)}</p>
+<h3${lang(it)}><a href="${open(paper, it)}" rel="noopener noreferrer">${esc(it.headline)}</a></h3>
+<p class="why"${lang(it)}>${esc(it.whyItMatters)}</p>
+<div class="actions">${read(it, "src", `${esc(it.source)} ↗`)}${voteForm(paper, it, owner)}</div>
+</article>`).join("\n")}</div>` : ""}
+${paper.lines ? `<section class="numbers"><h2>The numbers</h2>
+<div class="num"><h3>Electricity today</h3><p class="big">${esc(f.spotAvg ?? "—")} <small>c/kWh</small></p><p>average · ${esc(f.spotRange ?? "")}<br>dearest ${esc(f.spotDear ?? "")}</p></div>
+<div class="num"><h3>${esc(f.marketsLine?.label.replace(/^Markets at the close on /, "Close, ") ?? "Markets")}</h3><ul>${f.markets.map((m) => `<li><span>${esc(short(m.name))}</span><span class="${m.up ? "up" : "down"}">${esc(change(m))}</span></li>`).join("")}</ul></div>
+</section>` : ""}
+${[...byTopic].map(([topic, list]) => `<section class="group t" style="--h:${hue(topic)}"><h2>${esc(topic)}</h2>${list.map((it) => `<article class="item" id="item-${it.n}">
+${it.update ? `<p class="update">Update · ${esc(it.update.headline)}</p>` : ""}<h3${lang(it)}><a href="${open(paper, it)}" rel="noopener noreferrer">${esc(it.headline)}</a></h3>
+<p class="summary"${lang(it)}>${esc(it.summary)}</p>
+<p class="why"><b>Why it matters:</b> <span${lang(it)}>${esc(it.whyItMatters)}</span></p>
+<div class="actions">${read(it, "src", `${esc(it.source)} ↗`)}${voteForm(paper, it, owner)}</div>
+</article>`).join("\n")}</section>`).join("\n")}
+${noteForm(paper, owner, "Steer tomorrow's paper", "Tell the next papers what you want more or less of.")}
+${footer(paper, owner, f.credits)}
+</div>`;
+  return doc(LEAD, body, owner);
+}
+
 // ─── The switcher ───
 
 export const VARIANTS = [
-  { key: "now", name: "Current", render: (p: Paper, o: OwnerView) => renderPaper(p, null, o) },
-  { key: "a", name: "Broadsheet", render: broadsheet },
   { key: "b", name: "Briefing", render: briefing },
+  { key: "b2", name: "Skim", render: skim },
+  { key: "b3", name: "Sidebar", render: sidebar },
+  { key: "b4", name: "Lead", render: lead },
+  { key: "now", name: "Current", render: (p: Paper, o: OwnerView) => renderPaper(p, null, o) },
+  // Rejected in the first round, kept for the record: a Broadsheet, c Margin.
+  { key: "a", name: "Broadsheet", render: broadsheet },
   { key: "c", name: "Margin", render: margin },
 ];
 
@@ -396,7 +673,7 @@ const SWITCHER = (current: string) => `
 </div>
 <script>
 (() => {
-  const keys = ${JSON.stringify(VARIANTS.map((v) => v.key))}, current = ${JSON.stringify(current)};
+  const keys = ${JSON.stringify(VARIANTS.map((v) => v.key).filter((k) => k !== "a" && k !== "c"))}, current = ${JSON.stringify(current)};
   const go = (step) => {
     const url = new URL(location.href);
     url.searchParams.set("variant", keys[(keys.indexOf(current) + step + keys.length) % keys.length]);
@@ -413,6 +690,6 @@ const SWITCHER = (current: string) => `
 
 /** The paper in the chosen variant, with the switcher bar. */
 export function renderVariant(key: string, paper: Paper, owner: OwnerView) {
-  const variant = VARIANTS.find((v) => v.key === key) ?? VARIANTS[1]!;
+  const variant = VARIANTS.find((v) => v.key === key) ?? VARIANTS[0]!;
   return variant.render(paper, owner).replace("</body>", `${SWITCHER(variant.key)}</body>`);
 }

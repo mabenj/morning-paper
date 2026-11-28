@@ -29,7 +29,7 @@ const server = Bun.serve({
     const paper = request.method === "GET" && date ? store.paperOn(date) : null;
     if (!paper) return app.fetch(new Request(request, { headers }));
     const owner = asReader ? null : { votes: store.votes(paper.id), notes: store.notesOn(paper.id), thisWeek: null };
-    const html = renderVariant(url.searchParams.get("variant") ?? "a", paper, owner);
+    const html = renderVariant(url.searchParams.get("variant") ?? "b2", paper, owner);
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 });
