@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { paperText, renderPaper, type PaperView } from "./page";
 import { checkItems } from "./links";
-import { ITEM_SCHEMA, paperPrompt } from "./prompt";
+import { ITEM_SCHEMA, paperPrompt, type RecentStory } from "./prompt";
 
 export type EngineRequest = { prompt: string; schema: object };
 export type EngineRun = {
@@ -79,7 +79,8 @@ export function createApp(deps: AppDeps) {
     const now = deps.now();
     const text = profile();
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
-    const run = await deps.engine.run({ prompt: paperPrompt({ now, profile: text }), schema: ITEM_SCHEMA });
+    const recent = recentStories(now);
+    const run = await deps.engine.run({ prompt: paperPrompt({ now, profile: text, recent }), schema: ITEM_SCHEMA });
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
     for (const { item, reason } of dropped) deps.print(`Dropped: ${item?.headline} (${item?.url}): ${reason}`);
@@ -103,10 +104,22 @@ export function createApp(deps: AppDeps) {
     })();
   }
 
-  function todaysPaper(): PaperView | null {
+  /** The stories covered by the papers of the week before `now`, newest paper first. */
+  function recentStories(now: Date): RecentStory[] {
+    const weekAgo = dayOf(new Date(now.getTime() - 7 * 24 * 3600 * 1000));
+    const dates = db
+      .query("SELECT DISTINCT date FROM papers WHERE date >= ? AND date < ? ORDER BY date DESC")
+      .all(weekAgo, dayOf(now)) as { date: string }[];
+    return dates.flatMap(({ date }) =>
+      paperOn(date)!.items.map((item, i) => ({ id: `${date}/${i + 1}`, headline: item.headline, source: item.source })),
+    );
+  }
+
+  /** The paper of a day: the last one made that day. */
+  function paperOn(date: string): PaperView | null {
     const paper = db
       .query("SELECT id, date, made_at AS madeAt, cost_usd AS costUsd FROM papers WHERE date = ? ORDER BY id DESC LIMIT 1")
-      .get(dayOf(deps.now())) as { id: number; date: string; madeAt: string; costUsd: number | null } | null;
+      .get(date) as { id: number; date: string; madeAt: string; costUsd: number | null } | null;
     if (!paper) return null;
     const items = db
       .query(
@@ -121,7 +134,7 @@ export function createApp(deps: AppDeps) {
     async fetch(request: Request): Promise<Response> {
       const { pathname } = new URL(request.url);
       if (request.method !== "GET" || pathname !== "/") return new Response("Not found", { status: 404 });
-      return new Response(renderPaper(todaysPaper()), { headers: { "content-type": "text/html; charset=utf-8" } });
+      return new Response(renderPaper(paperOn(dayOf(deps.now()))), { headers: { "content-type": "text/html; charset=utf-8" } });
     },
 
     /** Runs a command; the result is the process exit code. */
