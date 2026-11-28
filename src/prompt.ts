@@ -36,6 +36,13 @@ const oneLine = (text: string) => text.trim().replace(/\s*\n\s*/g, " ");
 
 /** A story an earlier paper covered; `id` is its date and place in that paper, as in "2026-03-13/2". */
 export type RecentStory = { id: string; headline: string; source: string };
+/** The id of the `n`th item (1-based) of the paper of `date`. */
+export const storyId = (date: string, n: number) => `${date}/${n}`;
+/** The paper date and the place (1-based) a story id names. */
+export function storyPlace(id: string) {
+  const [date, n] = id.split("/");
+  return { date: date!, n: Number(n) };
+}
 
 /** The reader's Notes since the last paper, if any: their own words, to follow from this paper on. */
 const notesSection = (notes: string[]) =>

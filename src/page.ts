@@ -3,6 +3,7 @@ import type { PaperItem, ProfileChange, Vote } from "./app";
 import type { FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
 import { dateWithoutYear, localDay, localDayAndTime, longDate } from "./dates";
+import { storyPlace } from "./prompt";
 
 /** `lines` is null for a paper made before it had Feed lines. */
 export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[] };
@@ -90,9 +91,9 @@ const credits = (lines: FeedLines | null) => {
 };
 
 
-/** "2026-03-13/2" → the earlier paper's date and the item's anchor on it. */
+/** An earlier item's id → that paper's date and the item's anchor on it. */
 const earlier = (id: string) => {
-  const [date, n] = id.split("/");
+  const { date, n } = storyPlace(id);
   return { date, href: `/archive/${date}#item-${n}` };
 };
 

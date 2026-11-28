@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import { paperText, renderArchive, renderLogin, renderPaper, renderProfile, type PaperView } from "./page";
 import { checkItems } from "./links";
-import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, type RecentStory } from "./prompt";
+import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, storyId, type RecentStory } from "./prompt";
 import { readFeeds, type FeedLines } from "./feeds";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
@@ -83,8 +83,10 @@ export type AppDeps = {
 
 /** Votes are kept as events: an item's latest vote is the one that stands. */
 export type Vote = "up" | "down";
+/** A vote, a link opened, or a Note. */
+export type FeedbackKind = Vote | "open" | "note";
 export type FeedbackEvent = {
-  kind: Vote | "open" | "note";
+  kind: FeedbackKind;
   who: string;
   /** When it was given, as an ISO timestamp. */
   at: string;
@@ -287,7 +289,7 @@ export function createApp(deps: AppDeps) {
       .query("SELECT DISTINCT date FROM papers WHERE date >= ? AND date < ? ORDER BY date DESC")
       .all(weekAgo, dayOf(now)) as { date: string }[];
     return dates.flatMap(({ date }) =>
-      paperOn(date)!.items.map((item, i) => ({ id: `${date}/${i + 1}`, headline: item.headline, source: item.source })),
+      paperOn(date)!.items.map((item, i) => ({ id: storyId(date, i + 1), headline: item.headline, source: item.source })),
     );
   }
 
@@ -315,7 +317,7 @@ export function createApp(deps: AppDeps) {
     return db.query("SELECT url FROM items WHERE paper_id = ? AND position = ?").get(paperId, position) as { url: string } | null;
   }
 
-  function record(kind: Vote | "open" | "note", paperId: number, position: number | null, who: string, text: string | null = null) {
+  function record(kind: FeedbackKind, paperId: number, position: number | null, who: string, text: string | null = null) {
     db.query("INSERT INTO feedback (kind, paper_id, position, text, who, at) VALUES (?, ?, ?, ?, ?, ?)").run(
       kind, paperId, position, text, who, deps.now().toISOString(),
     );
