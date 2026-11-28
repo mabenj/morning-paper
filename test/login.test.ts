@@ -84,6 +84,20 @@ test("the owner logs in from the page: approve the link, paste the code, and the
   expect(setupToken.runs).toEqual([{ killed: expect.any(Boolean), ended: true }]);
 });
 
+test("a token kept after an interrupted save is still readable only by its owner", async () => {
+  const setupToken = fakeSetupToken();
+  const tokenFile = freshTokenFile();
+  mkdirSync(dirname(tokenFile), { recursive: true });
+  writeFileSync(`${tokenFile}.new`, "half a token", { mode: 0o644 });
+  const { app } = build({ login: setupToken.start, tokenFile });
+
+  await post(app, "/claude-login/start", {}, OWNER);
+  await post(app, "/claude-login/code", { code: CODE }, OWNER);
+
+  expect(readFileSync(tokenFile, "utf8").trim()).toBe(TOKEN);
+  expect(statSync(tokenFile).mode & 0o777).toBe(0o600);
+});
+
 test("a wrong code ends the attempt, keeps no token, and the page offers a fresh start with a new link", async () => {
   const setupToken = fakeSetupToken();
   const tokenFile = freshTokenFile();

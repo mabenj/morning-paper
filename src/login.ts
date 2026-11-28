@@ -1,5 +1,5 @@
 // Claude's login from the owner's phone: drives `claude setup-token` in a terminal and keeps the token it prints.
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 
 /** A running `claude setup-token` in a terminal: what it prints goes to `onOutput`, `write` types into it. */
@@ -73,6 +73,8 @@ export function createLogin(deps: { start: StartLogin; tokenFile: string; now: (
     mkdirSync(dirname(deps.tokenFile), { recursive: true });
     const made = deps.now().toISOString();
     for (const [path, text] of [[deps.tokenFile, `${token}\n`], [`${deps.tokenFile}.made`, `${made}\n`]] as const) {
+      // The mode only applies to a new file, so a leftover from an interrupted save goes first.
+      rmSync(`${path}.new`, { force: true });
       writeFileSync(`${path}.new`, text, { mode: 0o600 });
       renameSync(`${path}.new`, path);
     }
