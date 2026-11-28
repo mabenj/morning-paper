@@ -52,6 +52,21 @@ export type AppDeps = {
 
 /** One Feedback event. Votes are kept as events too: an item's latest vote is the one that stands. */
 export type Vote = "up" | "down";
+export type FeedbackEvent = {
+  kind: Vote | "open" | "note";
+  who: string;
+  /** When it was given, as an ISO timestamp. */
+  at: string;
+  /** The date of the paper it was given on. */
+  date: string;
+  /** The Note's text; null for the other kinds. */
+  text: string | null;
+  /** The item it was about; null for a Note. */
+  headline: string | null;
+  topic: string | null;
+  url: string | null;
+  mustKnow: boolean;
+};
 
 function migrate(db: Database) {
   db.run(`CREATE TABLE IF NOT EXISTS profile (
@@ -176,7 +191,32 @@ export function createApp(deps: AppDeps) {
         return done(request, `/#item-${paperId}-${position}`);
       }
 
+      const open = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/open$/);
+      if (request.method === "GET" && open) {
+        const [paperId, position] = [Number(open[1]), Number(open[2])];
+        const item = storedItem(paperId, position);
+        if (!item) return new Response("Not found", { status: 404 });
+        if (isOwner) record("open", paperId, position, user!);
+        return new Response(null, { status: 302, headers: { location: item.url, "referrer-policy": "no-referrer" } });
+      }
+
       return new Response("Not found", { status: 404 });
+    },
+
+    /** Every Feedback event, oldest first, with the item it was about: what the weekly revision reads. */
+    feedback(): FeedbackEvent[] {
+      return db
+        .query(
+          `SELECT f.kind, f.who, f.at, f.text, p.date, i.headline, i.topic, i.url, i.must_know = 1 AS mustKnow
+           FROM feedback f JOIN papers p ON p.id = f.paper_id
+           LEFT JOIN items i ON i.paper_id = f.paper_id AND i.position = f.position
+           ORDER BY f.id`,
+        )
+        .all()
+        .map((row) => {
+          const event = row as FeedbackEvent & { mustKnow: number | null };
+          return { ...event, mustKnow: event.mustKnow === 1 };
+        });
     },
 
     /** Runs a command; the result is the process exit code. */

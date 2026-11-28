@@ -40,6 +40,7 @@ test("the owner can change their mind: a 👎 after a 👍 is the vote that stan
   await post(app, form, { vote: "down" }, OWNER);
 
   expect(await firstItemVote(app)).toEqual({ up: false, down: true });
+  expect(app.feedback().map(({ kind, who }) => [kind, who])).toEqual([["up", OWNER], ["down", OWNER]]);
 });
 
 test("another Household member reads the same paper with no 👍/👎", async () => {
@@ -62,6 +63,7 @@ test("another Household member's vote is refused and records nothing", async () 
   expect((await post(app, form, { vote: "down" })).status).toBe(403);
 
   expect(await firstItemVote(app)).toEqual({ up: false, down: false });
+  expect(app.feedback()).toEqual([]);
 });
 
 test("with no owner configured, nobody gets the 👍/👎", async () => {
@@ -71,4 +73,52 @@ test("with no owner configured, nobody gets the 👍/👎", async () => {
   const { html } = await page(app, "/", OWNER);
   expect(html).not.toContain("👍");
   expect(paths(html, /\/vote$/)).toEqual([]);
+});
+
+const ARTICLE = "https://orbitreport.example/missions/probe-first-close-up-outer-moon";
+
+/** The paper's links to the probe story, as `reader`'s page offers them. */
+async function probeLinks(app: Awaited<ReturnType<typeof madePaper>>["app"], reader?: string) {
+  const { html } = await page(app, "/", reader);
+  const article = html.slice(html.lastIndexOf("<article", html.indexOf("Probe returns")), html.indexOf("</article>", html.indexOf("Probe returns")));
+  return paths(article, /./);
+}
+
+test("the owner's link opens are recorded, with who and when, and land on the article", async () => {
+  const { app } = await madePaper();
+  const links = await probeLinks(app, OWNER);
+  expect(links.length).toBeGreaterThan(0);
+  expect(links.every((link) => link.startsWith("/"))).toBe(true);
+
+  const opened = await page(app, links[0], OWNER);
+
+  expect(opened.status).toBe(302);
+  expect(opened.location).toBe(ARTICLE);
+  expect(app.feedback()).toEqual([
+    expect.objectContaining({ kind: "open", who: OWNER, at: "2026-03-14T06:40:00.000Z", headline: "Probe returns its first close-up images of the outer moon", url: ARTICLE }),
+  ]);
+});
+
+test("another Household member's links land on the article and record nothing", async () => {
+  const { app } = await madePaper();
+
+  for (const reader of [PARTNER, undefined]) {
+    for (const link of await probeLinks(app, reader)) {
+      const opened = await page(app, link, reader);
+      expect(opened.status).toBe(302);
+      expect(opened.location).toBe(ARTICLE);
+    }
+  }
+  expect(app.feedback()).toEqual([]);
+});
+
+test("a link to anything but a stored item goes nowhere", async () => {
+  const { app } = await madePaper();
+  const [link] = await probeLinks(app, OWNER);
+
+  for (const path of [link!.replace(/items\/\d+/, "items/99"), `${link}?to=https://evil.example/`, "/open?url=https://evil.example/"]) {
+    const response = await page(app, path, OWNER);
+    expect(response.location ?? "").not.toContain("evil.example");
+  }
+  expect((await page(app, link!.replace(/items\/\d+/, "items/99"), OWNER)).status).toBe(404);
 });

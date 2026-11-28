@@ -39,7 +39,9 @@ test("each item shows its headline, source, summary, why it matters and the link
       "Scientists say the ridges suggest liquid water below the ice. More data will come down over the next three weeks. " +
       "Why it matters: Confirming water there would make it a prime target for the next mission.",
   );
-  expect(html).toContain('href="https://orbitreport.example/missions/probe-first-close-up-outer-moon"');
+  const probe = html.slice(html.lastIndexOf("<article", html.indexOf("Probe returns")));
+  const link = probe.match(/href="([^"]+)"/)![1]!;
+  expect((await page(app, link)).location).toBe("https://orbitreport.example/missions/probe-first-close-up-outer-moon");
 });
 
 test("markup in Claude's text shows as text and never reaches the page as HTML", async () => {

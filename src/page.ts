@@ -37,7 +37,8 @@ type ItemContext = { paperId?: number; positions: Map<Item, number>; owner: Owne
 function item(item: Item, ctx: ItemContext) {
   const position = ctx.positions.get(item)!;
   const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/items/${position}`;
-  const href = esc(item.url);
+  // Links go through the app, which counts the owner's opens and redirects to the article.
+  const href = base ? `${base}/open` : esc(item.url);
   const vote = ctx.owner?.votes.get(position);
   const button = (value: Vote, label: string, emoji: string) =>
     `<button name="vote" value="${value}" aria-label="${label}" aria-pressed="${vote === value}">${emoji}</button>`;
