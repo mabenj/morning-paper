@@ -1,0 +1,11 @@
+{
+  "name": "morning-paper",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "bun src/main.ts serve",
+    "make-paper": "bun src/main.ts make-paper",
+    "dry-run": "bun src/main.ts dry-run",
+    "test": "bun test"
+  }
+}
