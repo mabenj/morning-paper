@@ -65,7 +65,7 @@ export function readStream(transcript: string): EngineRun {
     if (event.type === "user" && event.tool_use_result && typeof event.tool_use_result === "object") {
       const result = event.tool_use_result;
       for (const entry of result.results ?? []) {
-        if (typeof entry === "object") for (const link of entry.content ?? []) run.found.push(link.url);
+        if (entry && typeof entry === "object") for (const link of entry.content ?? []) run.found.push(link.url);
       }
       if (typeof result.url === "string") {
         run.fetched.push({ url: result.url, ok: result.code === 200, text: result.result ?? "" });

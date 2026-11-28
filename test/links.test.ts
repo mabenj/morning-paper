@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { build, fakeEngine, itemsOf, page, plain, recordedRun, type Item } from "./helpers";
+import { build, fakeEngine, itemsOf, page, plain, recordedRun, recordedRunWith, type Item } from "./helpers";
 
 const extra = (url: string, headline: string): Item => ({
   headline, source: "Somewhere", url, topic: "World", mustKnow: false,
@@ -54,4 +54,14 @@ test("the run says which items it dropped and why", async () => {
   const { output } = await paperWith(extra("https://wiredesk.example/world/made-up-story", "A story nobody linked"));
 
   expect(output).toContain("Dropped: A story nobody linked (https://wiredesk.example/world/made-up-story): not found or fetched in this run");
+});
+
+test("a search result list with a null entry in it still counts the links beside it", async () => {
+  const url = "https://wiredesk.example/world/found-beside-a-null";
+  const run = recordedRunWith({ type: "user", tool_use_result: { results: [null, { content: [{ url }] }] } });
+  itemsOf(run).push(extra(url, "A story found beside a null"));
+  const { app } = build({ engine: fakeEngine(run).engine });
+
+  expect(await app.job("make-paper")).toBe(0);
+  expect(plain((await page(app)).html)).toContain("A story found beside a null");
 });

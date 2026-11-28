@@ -31,6 +31,9 @@ export function recordedRun(change: (run: EngineRun) => void = () => {}): Engine
   return run;
 }
 
+/** The recorded run with more transcript lines after it, each event as Claude Code would print it. */
+export const recordedRunWith = (...events: unknown[]) => readStream([RECORDED, ...events.map((e) => JSON.stringify(e))].join("\n"));
+
 export type Item = { headline: string; source: string; url: string; topic: string; mustKnow: boolean; summary: string; whyItMatters: string };
 export const itemsOf = (run: EngineRun) => (run.output as { items: Item[] }).items;
 
