@@ -2,7 +2,7 @@
 
 The words this app uses for what it does. Code, tests and docs use these terms with these meanings.
 
-**Paper** (Morning paper): one day's short news paper of about ten Items, made once in the morning and read on a phone. A day without one shows "No paper today".
+**Paper** (Morning paper): one day's short news paper of about ten Items, made once in the morning and read on a phone. A day without one shows "No paper today" and links to the latest earlier Paper.
 
 **Interest profile**: plain text saying what the reader cares about, in their own words, and naming the Topics. Claude reads it every morning. A fresh install imports it once from a seed file; after that the app's copy is the one that counts.
 
@@ -14,7 +14,9 @@ The words this app uses for what it does. Code, tests and docs use these terms w
 
 **Hot**: widely discussed by practitioners in the last day: covered by several independent outlets, or high on Hacker News, lobste.rs and the relevant subreddits, rather than a press release.
 
-**Update**: an Item that continues a story from an earlier Paper, there only because the story moved on.
+**Update**: an Item that continues a story from an earlier Paper, there only because the story moved on. It says what changed and links to the earlier Item. Claude sees the last week's Items to judge what is new.
+
+**Archive**: the earlier Papers, listed by date. Each opens as it was.
 
 **Feedback**: what the reader tells the paper: 👍 or 👎 on an Item, the links they open, and Notes. Only the owner's Feedback counts.
 

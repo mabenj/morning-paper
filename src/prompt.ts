@@ -10,7 +10,7 @@ export const ITEM_SCHEMA = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["headline", "source", "url", "topic", "mustKnow", "summary", "whyItMatters"],
+        required: ["headline", "source", "url", "topic", "mustKnow", "summary", "whyItMatters", "updateOf"],
         properties: {
           headline: { type: "string" },
           source: { type: "string", description: "Outlet name" },
@@ -19,6 +19,10 @@ export const ITEM_SCHEMA = {
           mustKnow: { type: "boolean" },
           summary: { type: "string", description: "2-3 sentences in English" },
           whyItMatters: { type: "string", description: "One line" },
+          updateOf: {
+            type: ["string", "null"],
+            description: "For an Update, the id of the earlier item from recent-stories; null otherwise",
+          },
         },
       },
     },
@@ -27,6 +31,9 @@ export const ITEM_SCHEMA = {
 
 const longDate = (day: Date) =>
   day.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" }).replace(",", "");
+
+/** A story an earlier paper covered; `id` is its date and place in that paper, as in "2026-03-13/2". */
+export type RecentStory = { id: string; headline: string; source: string };
 
 /** The reader's Notes since the last paper, if any: their own words, to follow from this paper on. */
 const notesSection = (notes: string[]) =>
@@ -38,8 +45,11 @@ ${notes.map((note) => `- ${note.trim().replace(/\s*\n\s*/g, " ")}`).join("\n")}
 </notes>`
     : "";
 
-export function paperPrompt(options: { now: Date; profile: string; notes?: string[] }) {
-  const { now, profile, notes = [] } = options;
+export function paperPrompt(options: { now: Date; profile: string; recent: RecentStory[]; notes?: string[] }) {
+  const { now, profile, recent, notes = [] } = options;
+  const history = recent.length
+    ? recent.map((story) => `[${story.id}] ${story.headline} (${story.source})`).join("\n")
+    : "No stories covered in the last week.";
   const yesterday = new Date(now.getTime() - 24 * 3600 * 1000);
   return `You are the editor of a personal Morning paper. Today is ${longDate(now)}. The reader has about five minutes.
 
@@ -52,6 +62,14 @@ ${profile.trim()}
 </interest-profile>${notesSection(notes)}
 
 Give every item the name of one of those Topics as its topic.
+
+Stories the reader's papers covered in the last week, each with its id:
+
+<recent-stories>
+${history}
+</recent-stories>
+
+Cover only what's new. Leave out a story already covered there unless it has a real development since. When it has, the item is an Update: set updateOf to the earlier item's id and say in the summary what changed. For every other item set updateOf to null.
 
 "Hot" means widely discussed by practitioners in the last day: covered by several independent outlets, or high on Hacker News, lobste.rs and the relevant subreddits, rather than press releases. For a Topic give its hottest 1-2 stories, not a survey. Fewer items on a slow day is better than filler.
 

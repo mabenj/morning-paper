@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { build, OWNER, PARTNER, page, paths, plain, post } from "./helpers";
 
@@ -182,4 +183,24 @@ test("a vote posted from another site is refused", async () => {
 
   expect(response.status).toBe(403);
   expect(app.feedback()).toEqual([]);
+});
+
+test("the owner can tap 👍/👎 on an archived paper and comes back to the item", async () => {
+  const db = new Database(":memory:");
+  await build({ db, now: new Date("2026-03-13T06:40:00Z") }).app.job("make-paper");
+  const { app } = build({ db, now: new Date("2026-03-14T06:40:00Z") });
+
+  const { html } = await page(app, "/archive/2026-03-13", OWNER);
+  const [form] = paths(html, /\/vote$/);
+  const response = await post(app, form!, { vote: "down" }, OWNER);
+
+  expect(response.location).toBe("/archive/2026-03-13#item-1");
+  expect((await page(app, "/archive/2026-03-13", OWNER)).html).toMatch(/value="down"[^>]*aria-pressed="true"/);
+  expect((await page(app, "/archive/2026-03-13", PARTNER)).html).not.toContain("👎");
+});
+
+test("a tap on today's paper comes back to the item on today's page", async () => {
+  const { app } = await madePaper();
+
+  expect((await post(app, await firstVoteForm(app), { vote: "up" }, OWNER)).location).toBe("/#item-1");
 });
