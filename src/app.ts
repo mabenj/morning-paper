@@ -286,7 +286,7 @@ export function createApp(deps: AppDeps) {
       if (pathname === "/") {
         const today = dayOf(deps.now());
         const paper = store.paperOn(today);
-        return html(renderPaper(paper, store.latestBefore(today), ownerView(paper)));
+        return html(renderPaper(paper, store.latestBefore(today), ownerView(paper), deps.now()));
       }
       if (pathname === "/profile") {
         if (!isOwner) return new Response("Only the owner sees the Interest profile.", { status: 403 });
@@ -297,7 +297,7 @@ export function createApp(deps: AppDeps) {
       }
       const date = pathname.match(/^\/archive\/(\d{4}-\d{2}-\d{2})$/)?.[1];
       const paper = date ? store.paperOn(date) : null;
-      return paper ? html(renderPaper(paper, null, ownerView(paper))) : notFound;
+      return paper ? html(renderPaper(paper, null, ownerView(paper), deps.now())) : notFound;
     },
 
     /** Every Feedback event, oldest first, with the item it was about; `since` (an ISO timestamp) leaves out older ones. */

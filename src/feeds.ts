@@ -2,14 +2,33 @@
 // Figures go from the source's response to the line unchanged, apart from rounding for display,
 // and never pass through Claude. Each feed tries its primary source, then its backup.
 import type { Feeds, Place } from "./app";
-import { dateWithoutYear, shortDate } from "./dates";
+import { dateWithoutYear, dayOf, shortDate } from "./dates";
+import { daylight, type Daylight } from "./sun";
 
 /** A Feed line in short, for the paper's row of figures: a label, the figure, a line or two under it, and which way it went. */
 export type Brief = { label: string; figure: string; under: string[]; trend?: "up" | "down" };
-/** One Feed line, its short form, and the credit its source asks for. Papers made before short forms have none. */
-export type FeedLine = { text: string; credits: string[]; brief?: Brief };
-/** The Feed lines; null is a Feed that failed. */
-export type FeedLines = { weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null };
+/** The weather for the widget: the day in sum, each hour from 06 to 23 (local), and the daylight. */
+export type WeatherDay = {
+  place: string; conditions: string; low: number; high: number; windMs: number; gustMs: number | null; precipMm: number;
+  hours: { hour: number; temp: number; precip: number; sky: string }[];
+  daylight: Daylight | null;
+};
+/** One price slot of the day (15 minutes, or an hour from a source that gives hours), local time, c/kWh incl. VAT. */
+export type PriceSlot = { hour: number; minute: number; cents: number };
+/** One Markets figure for the widget: its change from the close before, and the close's date. */
+export type MarketFigure = { name: string; change: string; date: string; note?: string };
+/** How the roads around the place are today: 0 normal, 1 poor, 2 very poor; when the worst begins, and the commonest surface then. */
+export type RoadState = { level: 0 | 1 | 2; from: number | null; surface: string | null };
+/**
+ * One Feed line: its text, the credit its source asks for, and what the page draws from it.
+ * Papers made before the short forms have no `brief`; papers made before the widgets have none of the fields after it.
+ */
+export type FeedLine = {
+  text: string; credits: string[]; brief?: Brief;
+  day?: WeatherDay; slots?: PriceSlot[]; figures?: MarketFigure[]; missing?: string[]; state?: RoadState;
+};
+/** The Feed lines; null is a Feed that failed. Papers made before the widgets have no `roads`. */
+export type FeedLines = { weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null; roads?: FeedLine | null };
 
 /** A source that fails throws; the message says why. `credit` is how the paper credits it. */
 type Source<T> = { name: string; credit: string; read: () => Promise<T> };
@@ -44,7 +63,7 @@ const round = (n: number) => String(Math.round(n));
 const DAY_FROM = 6;
 const DAY_TO = 23;
 
-type Weather = { low: number; high: number; conditions: string; precipMm: number; windMs: number; gustMs: number | null };
+type Weather = { low: number; high: number; conditions: string; precipMm: number; windMs: number; gustMs: number | null; hours: Hour[] };
 type Hour = { time: Date; temp: number; precip: number; wind: number; gust: number | null; symbol: string };
 
 /** FMI WeatherSymbol3 codes. */
@@ -76,6 +95,7 @@ function summarise(hours: Hour[], wet: (symbol: string) => boolean): Weather {
     precipMm: hours.reduce((sum, h) => sum + h.precip, 0),
     windMs: Math.max(...hours.map((h) => h.wind)),
     gustMs: gusts.length ? Math.max(...gusts) : null,
+    hours,
   };
 }
 
@@ -137,7 +157,7 @@ async function metNoWeather(feeds: Feeds, { lat, lon }: Place, day: Date): Promi
   return summarise(hours.filter((h) => inDay(day)(h.time)), (s) => /rain|sleet|snow|showers|thunder/.test(s));
 }
 
-function weatherLine(place: string, w: Weather): Omit<FeedLine, "credits"> {
+function weatherLine(place: Place, w: Weather, day: Date): Omit<FeedLine, "credits"> {
   const precip = Math.round(w.precipMm * 10) / 10;
   const temperature = `${round(w.low)}…${round(w.high)} °C`;
   const rest = [
@@ -145,9 +165,16 @@ function weatherLine(place: string, w: Weather): Omit<FeedLine, "credits"> {
     precip ? `${precip} mm of precipitation` : "dry",
     `wind up to ${round(w.windMs)} m/s` + (w.gustMs === null ? "" : `, gusts ${round(w.gustMs)} m/s`),
   ].join(", ");
+  const tenth = (n: number) => Math.round(n * 10) / 10;
   return {
-    text: `${place ? `${place} today` : "Today"}: ${temperature}, ${rest}.`,
-    brief: { label: place || "Weather", figure: temperature, under: [rest] },
+    text: `${place.name ? `${place.name} today` : "Today"}: ${temperature}, ${rest}.`,
+    brief: { label: place.name || "Weather", figure: temperature, under: [rest] },
+    day: {
+      place: place.name, conditions: w.conditions, low: tenth(w.low), high: tenth(w.high),
+      windMs: tenth(w.windMs), gustMs: w.gustMs === null ? null : tenth(w.gustMs), precipMm: tenth(w.precipMm),
+      hours: w.hours.map((h) => ({ hour: h.time.getHours(), temp: tenth(h.temp), precip: tenth(h.precip), sky: h.symbol })),
+      daylight: daylight(dayOf(day), place),
+    },
   };
 }
 
@@ -198,6 +225,7 @@ function spotLine(slots: Slot[]): Omit<FeedLine, "credits"> {
   return {
     text: `Spot price today: ${range} c/kWh incl. VAT, average ${c(mean(prices))}, dearest ${list}.`,
     brief: { label: "Electricity", figure: c(mean(prices)), under: ["c/kWh average, incl. VAT", `${range}, dearest ${list}`] },
+    slots: slots.map((s) => ({ hour: s.start.getHours(), minute: s.start.getMinutes(), cents: Math.round(s.cents * 1000) / 1000 })),
   };
 }
 
@@ -317,7 +345,47 @@ function marketsLine(indices: Figure[] | null, eurusd: Figure | null): Omit<Feed
       under: [...rest.map((f) => `${name(f)} ${f.change}${dated(f)}`), ...missing.map(capital)],
       trend: lead!.change.startsWith("-") ? "down" : "up",
     },
+    figures: figures.map((f) => ({ name: f.name, change: f.change, date: f.date, ...(f.note ? { note: f.note } : {}) })),
+    missing: missing.map(capital),
   };
+}
+
+// ---- Roads ----------------------------------------------------------------------------------
+
+const ROAD_LEVELS: Record<string, 0 | 1 | 2> = { NORMAL_CONDITION: 0, POOR_CONDITION: 1, EXTREMELY_POOR_CONDITION: 2 };
+const SURFACES: Record<string, string> = {
+  DRY: "dry", MOIST: "damp", MOIST_SALTY: "damp and salted", PROBABLY_MOIST: "probably damp", PROBABLY_MOIST_SALTY: "probably damp",
+  WET: "wet", WET_SALTY: "wet and salted", FROST: "frost", SNOW: "snow", ICE: "ice",
+};
+type RoadForecast = { time: string; overallRoadCondition?: string; roadCondition?: string };
+
+/** Fintraffic's road weather forecasts for the road sections around the place: now, and 2, 4, 6 and 12 hours on. */
+async function fintrafficRoads(feeds: Feeds, { lat, lon }: Place, day: Date): Promise<RoadState> {
+  const box = `xMin=${(lon - 0.15).toFixed(2)}&yMin=${(lat - 0.06).toFixed(2)}&xMax=${(lon + 0.15).toFixed(2)}&yMax=${(lat + 0.06).toFixed(2)}`;
+  const body = await json(feeds, `https://tie.digitraffic.fi/api/weather/v2/forecast-sections/forecasts?${box}`);
+  const today = dayOf(day);
+  const forecasts = (body.forecastSections as { forecasts: RoadForecast[] }[])
+    .flatMap((section) => section.forecasts)
+    .filter((f) => f.overallRoadCondition! in ROAD_LEVELS && dayOf(new Date(f.time)) === today);
+  if (!forecasts.length) throw new Error("no road forecasts for today");
+  const level = Math.max(...forecasts.map((f) => ROAD_LEVELS[f.overallRoadCondition!]!)) as 0 | 1 | 2;
+  if (!level) return { level, from: null, surface: null };
+  const worst = forecasts.filter((f) => ROAD_LEVELS[f.overallRoadCondition!] === level);
+  const counts = new Map<string, number>();
+  for (const f of worst) if (f.roadCondition) counts.set(f.roadCondition, (counts.get(f.roadCondition) ?? 0) + 1);
+  const commonest = [...counts].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return { level, from: Math.min(...worst.map((f) => new Date(f.time).getHours())), surface: commonest ? SURFACES[commonest] ?? null : null };
+}
+
+/** "Roads normal", "Roads poor from 15, ice": the short form the page and the line share. */
+export const roadWords = ({ level, from, surface }: RoadState) =>
+  level === 0
+    ? "Roads normal"
+    : `Roads ${level === 2 ? "very poor" : "poor"}${from === null ? "" : ` from ${String(from).padStart(2, "0")}`}${surface ? `, ${surface}` : ""}`;
+
+function roadsLine(place: string, state: RoadState): Omit<FeedLine, "credits"> {
+  const words = roadWords(state).replace(/^Roads /, "");
+  return { text: `Roads around ${place || "the place"}: ${words}.`, state };
 }
 
 // ---- All feeds ----------------------------------------------------------------------------
@@ -339,7 +407,7 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
       ],
       problems, "Weather",
     );
-    return got && { ...weatherLine(place.name, got.value), credits: [got.credit] };
+    return got && { ...weatherLine(place, got.value, now), credits: [got.credit] };
   };
 
   const spot = async (): Promise<FeedLine | null> => {
@@ -377,6 +445,15 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
     };
   };
 
-  const [w, s, m] = await Promise.all([weather(), spot(), markets()]);
-  return { lines: { weather: w, spot: s, markets: m }, problems };
+  const roads = async (): Promise<FeedLine | null> => {
+    if (!place) return null;
+    const got = await firstOf(
+      [{ name: "Fintraffic", credit: "road conditions from Fintraffic / digitraffic.fi (CC BY 4.0)", read: () => fintrafficRoads(feeds, place, now) }],
+      problems, "Roads",
+    );
+    return got && { ...roadsLine(place.name, got.value), credits: [got.credit] };
+  };
+
+  const [w, s, m, r] = await Promise.all([weather(), spot(), markets(), roads()]);
+  return { lines: { weather: w, spot: s, markets: m, roads: r }, problems };
 }

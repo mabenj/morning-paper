@@ -1,9 +1,10 @@
 // The paper's one fixed template. Everything from Claude goes through `esc`, never in as raw HTML.
 import type { PaperItem } from "./app";
 import type { ProfileChange, Vote } from "./store";
-import type { Brief, FeedLines } from "./feeds";
+import { roadWords, type Brief, type FeedLine, type FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
-import { dateWithoutYear, localDay, localDayAndTime, longDate } from "./dates";
+import { dateWithoutYear, dayOf, localDay, localDayAndTime, longDate, shortDate, shortDayDate } from "./dates";
+import { flagDay } from "./flagdays";
 import { storyPlace } from "./prompt";
 
 /** `lines` is null for a paper made before it had Feed lines. */
@@ -21,9 +22,11 @@ const esc = (text: string) =>
 
 const STYLE = `
 :root { color-scheme: light dark; --bg: #f5f5f2; --card: #ffffff; --ink: #15171a; --soft: #3d4148; --muted: #6c717a; --line: #e5e5e0;
-  --accent: #2f5d50; --accent-soft: #e4eee9; --up: #1f7a4d; --down: #b3261e; --tl: 42%; }
+  --accent: #2f5d50; --accent-soft: #e4eee9; --up: #1f7a4d; --down: #b3261e; --tl: 42%;
+  --cheap: #2f8f5b; --dear: #d9622b; --bar: #c9cdd2; --badge: #f3b13b; --badge-ink: #2b1d00;
+  --serif: "Times New Roman", Times, Tinos, "Liberation Serif", "Noto Serif", serif; }
 @media (prefers-color-scheme: dark) { :root { --bg: #101211; --card: #1a1d1b; --ink: #eceeea; --soft: #c5c9c4; --muted: #949a95; --line: #2a2e2b;
-  --accent: #8cc7ad; --accent-soft: #1d2b25; --up: #6fcf97; --down: #f28b82; --tl: 72%; } }
+  --accent: #8cc7ad; --accent-soft: #1d2b25; --up: #6fcf97; --down: #f28b82; --tl: 72%; --cheap: #5cc58a; --dear: #f08a56; --bar: #3a403c; } }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 16px/1.55 ui-sans-serif, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif; -webkit-font-smoothing: antialiased; }
@@ -35,6 +38,9 @@ button { font: inherit; cursor: pointer; }
 .top a:first-child { color: var(--ink); }
 header .date { margin: 0; font-size: 0.85rem; color: var(--muted); }
 header h1 { margin: 0.1rem 0 0; font-size: 1.85rem; line-height: 1.15; letter-spacing: -0.025em; }
+header h1.dateline { font-family: var(--serif); font-size: 2.1rem; font-weight: 700; letter-spacing: -0.01em; }
+header .flag { display: flex; align-items: center; gap: 0.45rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--soft); }
+header .flag svg { flex: none; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
 header p:not(.date) { margin: 0.4rem 0 0; color: var(--muted); }
 h2 { margin: 1.6rem 0 0; padding-bottom: 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; }
 .figures { display: grid; grid-template-columns: repeat(3, 1fr); margin: 1.3rem 0 0; border-block: 1px solid var(--line); }
@@ -50,21 +56,14 @@ h2 { margin: 1.6rem 0 0; padding-bottom: 0.4rem; font-size: 0.8rem; text-transfo
 .this-week { margin-top: 1.3rem; padding: 0.8rem 1rem; border-radius: 12px; background: var(--accent-soft); }
 .this-week h2 { margin: 0; padding: 0; color: var(--accent); }
 .this-week p { margin: 0.2rem 0 0; }
-.topics { position: sticky; top: 0; z-index: 2; display: flex; gap: 0.35rem; margin: 0 -1.1rem; padding: 0.7rem 1.1rem;
-  overflow-x: auto; scrollbar-width: none; background: color-mix(in srgb, var(--bg) 90%, transparent); backdrop-filter: blur(10px); }
-.topics::-webkit-scrollbar { display: none; }
-.topics a { flex: none; display: flex; align-items: center; gap: 0.4rem; padding: 0.3rem 0.7rem; border-radius: 999px;
-  border: 1px solid var(--line); background: var(--card); font-size: 0.85rem; text-decoration: none; white-space: nowrap; }
-.topics a::before { content: ""; flex: none; width: 0.5rem; height: 0.5rem; border-radius: 50%; background: var(--topic, var(--ink)); }
 [style*="--hue"] { --topic: hsl(var(--hue) 45% var(--tl)); }
-section[id] { scroll-margin-top: 3.6rem; }
 section[id] > h2 { display: flex; gap: 0.5rem; color: var(--topic, var(--ink)); }
 section[id] > h2 span { color: var(--muted); font-weight: 500; }
 article { padding: 0.95rem 0 1rem; border-top: 1px solid var(--line); }
 article .meta { margin: 0 0 0.25rem; font-size: 0.8rem; color: var(--muted); }
-article h3 { margin: 0 0 0.3rem; font-size: 1.12rem; line-height: 1.3; letter-spacing: -0.012em; font-weight: 650; }
+article h3 { margin: 0 0 0.3rem; font-family: var(--serif); font-size: 1.34rem; line-height: 1.22; font-weight: 700; }
 article h3 a { text-decoration: none; }
-article .why { margin: 0; color: var(--soft); }
+article .why { margin: 0; font-family: var(--serif); font-size: 1.1rem; line-height: 1.45; color: var(--soft); }
 .update { margin: 0 0 0.25rem; font-size: 0.8rem; color: var(--accent); }
 .update a { color: inherit; }
 details { margin-top: 0.5rem; }
@@ -73,11 +72,60 @@ summary::-webkit-details-marker { display: none; }
 article summary::after { content: "↓"; transition: transform 0.15s; }
 article details[open] summary::after { transform: rotate(180deg); }
 details > p { margin: 0.4rem 0 0; color: var(--soft); font-size: 0.95rem; }
+article details > p { font-family: var(--serif); font-size: 1.06rem; line-height: 1.5; }
 .actions { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 0.6rem; }
 .actions > a { font-size: 0.85rem; font-weight: 600; color: var(--accent); text-decoration: none; }
 .vote { display: flex; gap: 0.35rem; }
 .vote button { min-width: 2.75rem; min-height: 2.5rem; border-radius: 999px; border: 1px solid var(--line); background: transparent; font-size: 1rem; }
 .vote button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+/* The widgets: weather, electricity and markets. */
+.widgets { display: grid; gap: 0.6rem; margin: 1.1rem 0 0.4rem; }
+.band { padding: 0.85rem 1rem 0.7rem; border-radius: 20px; color: #fff; background: linear-gradient(165deg, var(--s1), var(--s2)); --s1: #56687d; --s2: #9aa8b7; }
+.band[data-sky=sun] { --s1: #2f6fcf; --s2: #7fb6ef; } .band[data-sky=partly] { --s1: #3f6ea6; --s2: #9dbddb; }
+.band[data-sky=rain] { --s1: #354556; --s2: #6c7f94; } .band[data-sky=snow] { --s1: #5c7c9e; --s2: #b3c6d9; }
+@media (prefers-color-scheme: dark) { .band { filter: brightness(0.78) saturate(0.95); } }
+.band-top { display: flex; align-items: center; gap: 0.75rem; }
+.band-temp { font-size: 2.9rem; font-weight: 300; line-height: 1; letter-spacing: -0.05em; }
+.band-meta { display: flex; flex-direction: column; min-width: 0; font-size: 0.8rem; line-height: 1.35; }
+.band-meta b { font-size: 0.92rem; font-weight: 600; } .band-meta span { opacity: 0.85; } .band-meta .precip { opacity: 1; font-weight: 600; }
+.band ol { display: flex; justify-content: space-between; margin: 0.7rem 0 0; padding: 0.55rem 0 0; list-style: none; border-top: 1px solid rgba(255,255,255,.28); }
+.band li { display: flex; align-items: center; gap: 0.3rem; font-size: 0.76rem; }
+.band li span { opacity: 0.75; } .band li b { font-weight: 600; }
+@media (max-width: 480px) { .band li { flex-direction: column; gap: 0.15rem; } }
+.band-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.35rem 1rem; margin-top: 0.6rem; padding-top: 0.55rem;
+  border-top: 1px solid rgba(255,255,255,.28); font-size: 0.76rem; }
+.band-foot span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.band-foot .bad { padding: 0.12rem 0.5rem; margin: -0.12rem 0; border-radius: 999px; background: var(--badge); color: var(--badge-ink); font-weight: 700; }
+.band .tile-h, .band .tile-none { color: inherit; }
+.tile { min-width: 0; padding: 0.9rem 0.95rem; border-radius: 20px; background: var(--card); border: 1px solid var(--line); }
+.tile-h { display: flex; justify-content: space-between; gap: 1rem; margin: 0; font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.tile-h span { font-weight: 500; }
+.tile-big { margin: 0.4rem 0 0; font-size: 1.9rem; font-weight: 600; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+.tile-big small { font-size: 0.75rem; letter-spacing: 0; color: var(--muted); font-weight: 600; }
+.tile-none { margin: 0.3rem 0 0; color: var(--muted); font-size: 0.9rem; }
+.hist { margin-top: 0.8rem; padding-left: 1.4rem; }
+.h-plot { position: relative; height: 6.5rem; }
+.h-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.h-plot line { vector-effect: non-scaling-stroke; stroke-width: 1; }
+.h-plot .grid { stroke: var(--line); }
+.h-plot .avg { stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: .7; }
+.h-plot rect { fill: var(--bar); } .h-plot rect.cheap { fill: var(--cheap); } .h-plot rect.dear { fill: var(--dear); } .h-plot rect.now { fill: var(--ink); }
+.h-y { position: absolute; left: -1.4rem; transform: translateY(-50%); font-size: 0.64rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.h-avg { position: absolute; right: 0; transform: translateY(-120%); padding: 0 0.15rem; font-size: 0.62rem; font-weight: 700; color: var(--soft); background: var(--card); }
+.h-now { position: absolute; transform: translate(-50%, -135%); padding: 0.05rem 0.3rem; border-radius: 5px; background: var(--ink); color: var(--card);
+  font-size: 0.64rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.axis { position: relative; height: 1rem; margin-top: 0.25rem; font-size: 0.68rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.axis span { position: absolute; transform: translateX(-50%); }
+.axis span:first-child { transform: none; } .axis span:last-child { transform: translateX(-100%); }
+.legend { display: flex; flex-wrap: wrap; gap: 0.3rem 0.8rem; margin: 0.5rem 0 0; font-size: 0.68rem; color: var(--muted); }
+.legend i { display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 2px; vertical-align: -0.02rem; background: var(--cheap); }
+.legend i.dear { background: var(--dear); } .legend i.now { background: var(--ink); }
+.markets { margin: 0.45rem 0 0; padding: 0; list-style: none; }
+.markets li { display: flex; justify-content: space-between; align-items: baseline; gap: 0.8rem; padding: 0.42rem 0; border-top: 1px solid var(--line); }
+.markets li:first-child { border-top: 0; }
+.markets span { font-size: 0.88rem; font-weight: 600; } .markets small { margin-left: 0.3rem; font-weight: 500; color: var(--muted); font-size: 0.72rem; }
+.markets strong { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
+.markets li.missing { color: var(--muted); font-size: 0.85rem; }
 textarea, input { width: 100%; padding: 0.7rem; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 form > button, .login button { margin-top: 0.6rem; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .note { margin-top: 1.5rem; }
@@ -142,6 +190,147 @@ function feedLines(lines: FeedLines | null) {
     return brief ? figure(brief) : `<div><dt>${NO_FIGURE[key].label}</dt><dd><strong>—</strong> <span>${NO_FIGURE[key].why}</span></dd></div>`;
   });
   return `<dl class="figures">\n${cells.join("\n")}\n</dl>`;
+}
+
+// ---- The widgets ------------------------------------------------------------------------------
+
+type Sky = "sun" | "partly" | "cloud" | "rain" | "snow";
+/** The icon for a sky in words, as the weather sources give it ("light snow showers", "partly cloudy"). */
+const skyOf = (words: string): Sky =>
+  /snow|sleet/.test(words) ? "snow" : /rain|shower|thunder/.test(words) ? "rain" : /partly/.test(words) ? "partly" : /clear|fair/.test(words) ? "sun" : "cloud";
+
+const CLOUD = "M7 17h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.3 10.35 3.4 3.4 0 0 0 7 17z";
+const svgIcon = (size: number, body: string) =>
+  `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+function skyIcon(sky: Sky, size: number) {
+  const sun = (cx: number, cy: number, r: number) =>
+    `<circle cx="${cx}" cy="${cy}" r="${r}"/>` +
+    [0, 45, 90, 135, 180, 225, 270, 315].map((a) => {
+      const c = Math.cos((a * Math.PI) / 180), s = Math.sin((a * Math.PI) / 180), f = (n: number) => n.toFixed(2);
+      return `<path d="M${f(cx + c * (r + 2))} ${f(cy + s * (r + 2))}L${f(cx + c * (r + 3.6))} ${f(cy + s * (r + 3.6))}"/>`;
+    }).join("");
+  return svgIcon(size, {
+    sun: sun(12, 12, 4.2),
+    partly: `${sun(8.5, 8.5, 3)}<path d="${CLOUD}" transform="translate(2 1.5) scale(.88)"/>`,
+    cloud: `<path d="${CLOUD}"/>`,
+    rain: `<path d="${CLOUD}" transform="translate(0 -3)"/><path d="M9 17.5l-1 3M13 17.5l-1 3M17 17.5l-1 3"/>`,
+    snow: `<path d="${CLOUD}" transform="translate(0 -3)"/><path d="M8.5 18.5h.01M12 20h.01M15.5 18.5h.01M10.2 21.6h.01M13.8 21.6h.01" stroke-width="2.4"/>`,
+  }[sky]);
+}
+const SUN_ICON = svgIcon(16, `<path d="M17 18a5 5 0 0 0-10 0M12 3v6M4.2 10.2l1.4 1.4M1 18h2M21 18h2M18.4 11.6l1.4-1.4M3 22h18"/>`);
+const ROAD_ICON = svgIcon(16, `<path d="M8 3L4 21M16 3l4 18M12 4v3M12 10.5v3M12 17v3"/>`);
+/** Finland's flag; its colours as styles, so no page rule recolours it. */
+const FLAG = `<svg width="22" height="14" viewBox="0 0 18 11" aria-hidden="true"><rect width="18" height="11" style="fill:#fff"/><rect x="5" width="3" height="11" style="fill:#002f6c"/><rect y="4" width="18" height="3" style="fill:#002f6c"/></svg>`;
+
+const hh = (hour: number) => String(hour).padStart(2, "0");
+const degrees = (t: number) => `${minus(String(Math.round(t)))}°`;
+const capital = (text: string) => (text[0]?.toUpperCase() ?? "") + text.slice(1);
+
+type Hours = NonNullable<FeedLine["day"]>["hours"];
+
+/** "Dry all day", "Snow from 15, about 3 mm", "Rain until 11": when the day's precipitation falls. */
+export function precipitation(hours: Hours) {
+  const wet = hours.filter((h) => h.precip >= 0.1);
+  const total = hours.reduce((sum, h) => sum + h.precip, 0);
+  if (!wet.length || total < 0.2) return "Dry all day";
+  const kind = (sky: string) => (/sleet/.test(sky) ? "Sleet" : /snow/.test(sky) ? "Snow" : "Rain");
+  const kinds = [...new Set(wet.map((h) => kind(h.sky)))];
+  const what = kinds.length > 1 ? `${kinds.slice(0, -1).join(", ")} and ${kinds.at(-1)!.toLowerCase()}` : kinds[0]!;
+  const from = wet[0]!.hour, to = wet.at(-1)!.hour + 1, first = hours[0]!.hour, last = hours.at(-1)!.hour + 1;
+  const when = from <= first && to >= last ? "all day" : from <= first ? `until ${hh(to)}` : to >= last ? `from ${hh(from)}` : `${hh(from)}–${hh(to)}`;
+  return `${what} ${when}, about ${total < 1 ? "1" : Math.round(total)} mm`;
+}
+
+/** The weather as a band: now (or the day's high), the day every three hours, the daylight and the roads. */
+function weatherBand(line: FeedLine | null, roads: FeedLine | null | undefined, now: Date | null) {
+  const road = roads?.state ? `<span class="${roads.state.level ? "bad" : ""}">${ROAD_ICON}${esc(roadWords(roads.state))}</span>` : "";
+  const day = line?.day;
+  if (!day) {
+    return `<section class="band empty" aria-label="Weather"><p class="tile-h">Weather</p><p class="tile-none">No forecast this morning.</p>${road ? `<div class="band-foot">${road}</div>` : ""}</section>`;
+  }
+  const sky = skyOf(day.conditions);
+  const current = now ? day.hours.find((h) => h.hour === now.getHours()) : undefined;
+  const wind = `wind up to ${Math.round(day.windMs)} m/s`;
+  const steps = day.hours.filter((h) => h.hour % 3 === 0);
+  const light = day.daylight;
+  const sun = light
+    ? `<span>${SUN_ICON}Sun ${light.rise}–${light.set} · ${Math.floor(light.minutes / 60)} h ${light.minutes % 60} min, ${
+        light.change === 0 ? "as yesterday" : `${Math.abs(light.change)} min ${light.change < 0 ? "shorter" : "longer"}`}</span>`
+    : "";
+  return `<section class="band" data-sky="${sky}" aria-label="Weather">
+  <div class="band-top">${skyIcon(sky, 44)}
+    <div class="band-temp">${degrees(current?.temp ?? day.high)}</div>
+    <div class="band-meta"><b>${esc(day.place ? `${day.place} · ${capital(day.conditions)}` : capital(day.conditions))}</b><span>H ${degrees(day.high)} L ${degrees(day.low)} · ${wind}</span><span class="precip">${esc(precipitation(day.hours))}</span></div>
+  </div>
+  ${steps.length ? `<ol>${steps.map((h) => `<li><span>${hh(h.hour)}</span>${skyIcon(skyOf(h.sky), 18)}<b>${degrees(h.temp)}</b></li>`).join("")}</ol>` : ""}
+  ${sun || road ? `<div class="band-foot">${sun}${road}</div>` : ""}
+</section>`;
+}
+
+/** The day's prices as a histogram: a bar a slot, the four cheapest hours green and the four dearest warm, a dashed average, now in ink. */
+function electricity(line: FeedLine | null, now: Date | null) {
+  const slots = line?.slots;
+  if (!slots?.length) return `<section class="tile" aria-label="Electricity"><p class="tile-h">Electricity today</p><p class="tile-none">No prices this morning.</p></section>`;
+  const cents = slots.map((s) => s.cents);
+  const mean = cents.reduce((a, b) => a + b, 0) / cents.length;
+  const top = Math.max(5, Math.ceil(Math.max(...cents) / 5) * 5);
+  const bottom = Math.min(0, Math.floor(Math.min(...cents) / 5) * 5);
+  const H = 50;
+  const y = (v: number) => ((top - v) / (top - bottom)) * H;
+  const pct = (v: number) => ((y(v) / H) * 100).toFixed(1);
+  const byHour = new Map<number, number[]>();
+  for (const s of slots) byHour.set(s.hour, [...(byHour.get(s.hour) ?? []), s.cents]);
+  const ranked = [...byHour].map(([hour, list]) => ({ hour, mean: list.reduce((a, b) => a + b, 0) / list.length })).sort((a, b) => a.mean - b.mean);
+  const cheap = new Set(ranked.slice(0, 4).map((h) => h.hour));
+  const dear = new Set(ranked.slice(-4).map((h) => h.hour));
+  const minutes = (s: { hour: number; minute: number }) => s.hour * 60 + s.minute;
+  const nowAt = now ? slots.findLastIndex((s) => minutes(s) <= now.getHours() * 60 + now.getMinutes()) : -1;
+  const n = slots.length;
+  const gap = n > 48 ? 0.12 : 0.45;
+  const bars = slots.map((s, i) => {
+    const cls = i === nowAt ? "now" : cheap.has(s.hour) ? "cheap" : dear.has(s.hour) ? "dear" : "";
+    const y0 = y(Math.max(0, s.cents)), y1 = y(Math.min(0, s.cents));
+    return `<rect x="${((i * 100) / n + gap).toFixed(3)}" y="${y0.toFixed(2)}" width="${(100 / n - 2 * gap).toFixed(3)}" height="${Math.max(0.6, y1 - y0).toFixed(2)}"${cls ? ` class="${cls}"` : ""}/>`;
+  }).join("");
+  const rule = (v: number, cls: string) => `<line x1="0" x2="100" y1="${y(v).toFixed(2)}" y2="${y(v).toFixed(2)}" class="${cls}"/>`;
+  const marks = [top, top / 2, ...(bottom < 0 ? [0, bottom] : [])];
+  const nowLabel = nowAt < 0 ? "" : `<span class="h-now" style="left:${(((nowAt + 0.5) / n) * 100).toFixed(2)}%;top:${pct(Math.max(0, slots[nowAt]!.cents))}%">${slots[nowAt]!.cents.toFixed(1)}</span>`;
+  const axis = ["00", "06", "12", "18", "24"].map((t, i) => `<span style="left:${i * 25}%">${t}</span>`).join("");
+  return `<section class="tile" aria-label="Electricity">
+  <p class="tile-h">Electricity today</p>
+  <div class="tile-big">${mean.toFixed(2)}<small> c/kWh average</small></div>
+  <div class="hist"><div class="h-plot">
+    <svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">${marks.map((v) => rule(v, "grid")).join("")}${bars}${rule(mean, "avg")}</svg>
+    ${marks.map((v) => `<span class="h-y" style="top:${pct(v)}%">${minus(String(v))}</span>`).join("")}
+    <span class="h-avg" style="top:${pct(mean)}%">avg</span>${nowLabel}
+  </div><div class="axis">${axis}</div></div>
+  <p class="legend"><span><i></i>Cheapest hours</span><span><i class="dear"></i>Dearest</span>${nowAt < 0 ? "" : `<span><i class="now"></i>Now</span>`}</p>
+</section>`;
+}
+
+/** The Markets as a list: each figure's full name and which way it went at the close. */
+function markets(line: FeedLine | null) {
+  const figures = line?.figures;
+  if (!figures) return `<section class="tile" aria-label="Markets"><p class="tile-h">Markets</p><p class="tile-none">No figures this morning.</p></section>`;
+  const newest = figures.map((f) => f.date).sort().at(-1);
+  const rows = figures.map((f) => {
+    const notes = [f.note, f.date === newest ? "" : shortDate(f.date)].filter(Boolean).join(", ");
+    return `<li><span>${esc(f.name)}${notes ? `<small>${esc(notes)}</small>` : ""}</span><strong class="${f.change.startsWith("-") ? "down" : "up"}">${esc(minus(f.change))}</strong></li>`;
+  });
+  const missing = (line.missing ?? []).map((m) => `<li class="missing">${esc(m)}</li>`);
+  return `<section class="tile" aria-label="Markets">
+  <p class="tile-h">Markets${newest ? ` <span>At the close, ${esc(shortDayDate(newest))}</span>` : ""}</p>
+  <ul class="markets">${[...rows, ...missing].join("")}</ul>
+</section>`;
+}
+
+/** The widgets, for a paper made since they came in; `now` is set when the paper is today's. */
+function widgets(lines: FeedLines, now: Date | null) {
+  return `<div class="widgets">
+${weatherBand(lines.weather, lines.roads, now)}
+${electricity(lines.spot, now)}
+${markets(lines.markets)}
+</div>`;
 }
 
 const credits = (lines: FeedLines | null) => {
@@ -214,7 +403,7 @@ function topicHues(topics: string[]) {
 
 const anchor = (topic: string) => topic.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "topic";
 
-/** A bar of links to the sections, then the sections; each item keeps its place in the paper (1, 2, …) as its anchor. */
+/** The sections, Must-know first; each item keeps its place in the paper (1, 2, …) as its anchor. */
 function sections(items: PaperItem[], ctx: ItemContext) {
   const { mustKnow, byTopic } = grouped(items.map((it, i) => ({ ...it, n: i + 1 })));
   const hues = topicHues([...byTopic.keys()]);
@@ -225,15 +414,7 @@ function sections(items: PaperItem[], ctx: ItemContext) {
       id: anchor(topic), name: topic, style: ` style="--hue: ${hues.get(topic)}"`, html: list(group, false), count: group.length,
     })),
   ];
-  const bar = `<nav class="topics" aria-label="Topics">${groups.map((g) => `<a href="#${g.id}"${g.style}>${esc(g.name)}</a>`).join("")}</nav>`;
-  return [bar, ...groups.map((g) => `<section id="${g.id}"${g.style}><h2>${esc(g.name)} <span>${g.count}</span></h2>${g.html}</section>`)].join("\n");
-}
-
-/** "8 stories, 4 minutes": reading at about 220 words a minute. */
-function length(items: PaperItem[]) {
-  const words = items.reduce((sum, i) => sum + `${i.headline} ${i.whyItMatters} ${i.summary}`.split(/\s+/).length, 0);
-  const minutes = Math.max(1, Math.round(words / 220));
-  return `${items.length} ${items.length === 1 ? "story" : "stories"}, ${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+  return [...groups.map((g) => `<section id="${g.id}"${g.style}><h2>${esc(g.name)} <span>${g.count}</span></h2>${g.html}</section>`)].join("\n");
 }
 
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
@@ -246,7 +427,7 @@ export function paperText(paper: PaperView) {
   const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
   return [
     `Morning paper, ${longDate(paper.date)}`,
-    ...(paper.lines ? ["", ...lineTexts(paper.lines)] : []),
+    ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : [])] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
   ].join("\n");
 }
@@ -272,7 +453,7 @@ document.addEventListener("submit", async (event) => {
 </script>`;
 
 /** A paper; with none, "No paper today" and a link to the latest earlier paper, if there is one. */
-export function renderPaper(paper: PaperView | null, latest: string | null = null, owner: OwnerView = null) {
+export function renderPaper(paper: PaperView | null, latest: string | null = null, owner: OwnerView = null, now = new Date()) {
   if (!paper) {
     const earlier = latest ? ` <a href="/archive/${esc(latest)}">The latest is ${esc(longDate(latest))}'s.</a>` : "";
     return page(`<header><h1>No paper today</h1></header>${earlier ? `<p>${earlier.trim()}</p>` : ""}`);
@@ -280,8 +461,9 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
   const thisWeek = owner?.thisWeek
     ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
     : "";
-  return page(`<header><p class="date">${esc(longDate(paper.date))}</p><h1>${esc(length(paper.items))}</h1></header>
-${feedLines(paper.lines)}
+  const flag = flagDay(paper.date);
+  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${flag ? `<p class="flag">${FLAG}Flag day · ${esc(flag)}</p>` : ""}</header>
+${"roads" in (paper.lines ?? {}) ? widgets(paper.lines!, paper.date === dayOf(now) ? now : null) : feedLines(paper.lines)}
 ${thisWeek}
 ${sections(paper.items, { paperId: paper.id, owner })}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
