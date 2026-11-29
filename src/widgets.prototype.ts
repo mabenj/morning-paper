@@ -14,7 +14,7 @@ type Paper = PaperView & { id: number };
 
 // ─── Live hourly figures (what production would have to save with the paper) ───
 
-export type Live = { hours: { hour: number; temp: number; symbol: number }[]; prices: (number | null)[] };
+export type Live = { hours: { hour: number; temp: number; symbol: number }[]; prices: (number | null)[]; quarters: number[] };
 
 const UA = { headers: { "user-agent": "morning-paper/0.1 (prototype)" } };
 const local = (date: string, hour: number) => {
@@ -23,7 +23,7 @@ const local = (date: string, hour: number) => {
 };
 
 export async function readLive(date: string): Promise<Live> {
-  const live: Live = { hours: [], prices: Array(24).fill(null) };
+  const live: Live = { hours: [], prices: Array(24).fill(null), quarters: [] };
   try {
     const url =
       "https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature" +
@@ -41,6 +41,7 @@ export async function readLive(date: string): Promise<Live> {
     const body = await (await fetch(`https://sahkotin.fi/prices?quarter&fix&vat&start=${local(date, 0).toISOString()}&end=${local(date, 24).toISOString()}`, UA)).json();
     const byHour = Array.from({ length: 24 }, () => [] as number[]);
     for (const p of body.prices as { date: string; value: number }[]) byHour[new Date(p.date).getHours()]!.push(p.value);
+    live.quarters = (body.prices as { value: number }[]).map((p) => p.value);
     live.prices = byHour.map((l) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null));
   } catch (e) { console.log("PROTOTYPE: no prices", e); }
   return live;
@@ -83,7 +84,7 @@ function model(paper: Paper, live: Live) {
     sky: skyOf(parts[0] ?? ""), hours: live.hours, nowHour, nowTemp,
     avg: s?.figure ?? "—", avgN: avg, range: s?.under[1]?.split(", dearest ")[0] ?? "", dearSpan: s?.under[1]?.split(", dearest ")[1] ?? "",
     level: Number.isNaN(avg) ? "" : avg < 5 ? "Cheap" : avg <= 15 ? "Normal" : "Pricey",
-    prices, cheapest, dearest, nowPrice: nowHour === null ? null : prices[nowHour] ?? null, hh,
+    prices, quarters: live.quarters, cheapest, dearest, nowPrice: nowHour === null ? null : prices[nowHour] ?? null, hh,
     markets, closeOn,
   };
 }
@@ -349,13 +350,183 @@ function yourDay(m: M) {
   };
 }
 
+// ─── Round four: built on b Hero. No Topic pills, the date as the heading, electricity as a histogram, a smaller weather widget ───
+
+/** The day's prices as a histogram: bars (hourly or by the quarter), a dashed average, the bar for now in ink. */
+function histogram(m: M, quarters: boolean, height: string) {
+  const values: (number | null)[] = quarters && m.quarters.length ? m.quarters : m.prices;
+  const n = values.length;
+  const known = values.filter((v): v is number => v !== null).sort((a, b) => a - b);
+  if (!known.length) return `<p class="tile-sub">No prices.</p>`;
+  const top = Math.max(5, Math.ceil(Math.max(known.at(-1)!, m.avgN || 0) / 5) * 5);
+  // Colour by the hour, as the text names hours: the day's four cheapest hours green, its four dearest warm.
+  const hours = m.prices.flatMap((p, h) => (p === null ? [] : [{ h, p }])).sort((a, b) => a.p - b.p);
+  const cheapH = new Set(hours.slice(0, 4).map((x) => x.h)), dearH = new Set(hours.slice(-4).map((x) => x.h));
+  const hourOf = (i: number) => Math.floor((i * 24) / n);
+  const H = 50;
+  const nowAt = m.nowHour === null ? null : quarters && n === 96 ? m.nowHour * 4 + Math.floor(new Date().getMinutes() / 15) : m.nowHour;
+  const gap = quarters ? 0.12 : 0.45;
+  const bars = values.map((v, i) => {
+    if (v === null) return "";
+    const bh = Math.max(0.6, (Math.max(0, v) / top) * H);
+    const cls = i === nowAt ? "now" : cheapH.has(hourOf(i)) ? "cheap" : dearH.has(hourOf(i)) ? "dear" : "";
+    return `<rect x="${((i * 100) / n + gap).toFixed(3)}" y="${(H - bh).toFixed(2)}" width="${(100 / n - 2 * gap).toFixed(3)}" height="${bh.toFixed(2)}" class="${cls}"/>`;
+  }).join("");
+  const y = (v: number) => (1 - v / top) * 100;
+  const grid = [top, top / 2].map((v) => `<line x1="0" x2="100" y1="${(y(v) * H) / 100}" y2="${(y(v) * H) / 100}" class="grid"/>`).join("");
+  const avg = Number.isNaN(m.avgN) ? "" : `<line x1="0" x2="100" y1="${(y(m.avgN) * H) / 100}" y2="${(y(m.avgN) * H) / 100}" class="avg"/>`;
+  const nowLabel = nowAt === null || values[nowAt] == null ? "" :
+    `<span class="h-now" style="left:${(((nowAt + 0.5) / n) * 100).toFixed(2)}%;top:${y(values[nowAt]!).toFixed(1)}%">${values[nowAt]!.toFixed(1)}</span>`;
+  return `<div class="hist">
+  <div class="h-plot" style="height:${height}">
+    <svg viewBox="0 0 100 ${H}" preserveAspectRatio="none" aria-hidden="true">${grid}${bars}${avg}</svg>
+    <span class="h-y" style="top:0%">${top}</span><span class="h-y" style="top:50%">${top / 2}</span>
+    ${avg ? `<span class="h-avg" style="top:${y(m.avgN).toFixed(1)}%">avg</span>` : ""}${nowLabel}
+  </div>
+  ${axis([["00", 0], ["06", 25], ["12", 50], ["18", 75], ["24", 100]])}
+</div>`;
+}
+
+const HIST_CSS = `
+.hist { margin-top: 0.8rem; padding-left: 1.4rem; }
+.h-plot { position: relative; }
+.h-plot svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.h-plot line { vector-effect: non-scaling-stroke; }
+.h-plot .grid { stroke: var(--line); stroke-width: 1; }
+.h-plot .avg { stroke: var(--ink); stroke-width: 1.2; stroke-dasharray: 4 3; opacity: .7; }
+.h-plot rect.now { fill: var(--ink); }
+.h-y { position: absolute; left: -1.4rem; transform: translateY(-50%); font-size: 0.64rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.h-avg { position: absolute; right: 0; transform: translateY(-120%); font-size: 0.62rem; font-weight: 700; color: var(--soft); background: var(--wcard); padding: 0 0.15rem; }
+.h-now { position: absolute; transform: translate(-50%, -135%); padding: 0.05rem 0.3rem; border-radius: 5px; background: var(--ink); color: var(--wcard);
+  font-size: 0.64rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.e-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0.3rem 1rem; }
+.e-facts { display: flex; gap: 0.9rem; margin: 0; }
+.e-facts dt { font-size: 0.64rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+.e-facts dd { margin: 0; font-size: 0.85rem; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.e-legend { display: flex; gap: 0.8rem; margin: 0.5rem 0 0; font-size: 0.68rem; color: var(--muted); }
+.e-legend i { display: inline-block; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border-radius: 2px; background: var(--cheap); vertical-align: -0.02rem; }
+.e-legend i.d { background: var(--dear); } .e-legend i.n { background: var(--ink); }
+`;
+
+const span = (m: M, h: number) => `${m.hh(h)}–${m.hh(h + 1)}`;
+const powerFacts = (m: M) => `<dl class="e-facts">${m.nowPrice !== null ? `<div><dt>Now</dt><dd>${m.nowPrice.toFixed(1)}</dd></div>` : ""}<div><dt>Cheapest</dt><dd>${m.cheapest ? span(m, m.cheapest.h) : "—"}</dd></div><div><dt>Dearest</dt><dd>${esc(m.dearSpan.replace(" and ", ", "))}</dd></div></dl>`;
+const legend = `<p class="e-legend"><span><i></i>Cheapest hours</span><span><i class="d"></i>Dearest</span><span><i class="n"></i>Now</span></p>`;
+
+/** A shorter weather widget: now and the day in one band, the three-hour steps under it. */
+function weatherBand(m: M, every = 3) {
+  const steps = m.hours.filter((h) => h.hour % every === 0 && h.hour >= 6);
+  const cap = (s: string) => (s[0]?.toUpperCase() ?? "") + s.slice(1);
+  return `<section class="band sky" data-sky="${m.sky}">
+  <div class="band-top">
+    ${icon(m.sky, 44)}
+    <div class="band-temp">${m.nowTemp !== undefined ? t(m.nowTemp) : esc(m.high)}°</div>
+    <div class="band-meta"><b>${esc(m.place)} · ${esc(cap(m.conditions))}</b><span>H ${esc(m.high)}° L ${esc(m.low)}° · ${esc(m.detail.replace(/, gusts.*$/, ""))}</span></div>
+  </div>
+  <ol class="band-steps">${steps.map((s) => `<li${s.hour === m.nowHour ? ' class="is-now"' : ""}><span>${m.hh(s.hour)}</span>${icon(skyOfSymbol(s.symbol), 18)}<b>${t(s.temp)}°</b></li>`).join("")}</ol>
+</section>`;
+}
+const BAND_CSS = `
+.band { margin: 1.1rem 0 0.6rem; padding: 0.85rem 1rem 0.7rem; border-radius: 20px; }
+.band-top { display: flex; align-items: center; gap: 0.75rem; }
+.band-temp { font-size: 2.9rem; font-weight: 300; line-height: 1; letter-spacing: -0.05em; }
+.band-meta { display: flex; flex-direction: column; min-width: 0; font-size: 0.8rem; line-height: 1.35; }
+.band-meta b { font-size: 0.92rem; font-weight: 600; } .band-meta span { opacity: 0.85; }
+.band-steps { display: flex; justify-content: space-between; margin: 0.7rem 0 0; padding: 0.55rem 0 0; list-style: none; border-top: 1px solid rgba(255,255,255,.28); }
+.band-steps li { display: flex; align-items: center; gap: 0.3rem; font-size: 0.76rem; }
+.band-steps li span { opacity: 0.75; } .band-steps li b { font-weight: 600; }
+.band-steps li.is-now span { opacity: 1; font-weight: 700; }
+@media (max-width: 480px) { .band-steps li { flex-direction: column; gap: 0.15rem; } }
+`;
+
+/** Markets as one strip of five figures. */
+const marketStrip = (m: M) => `<section class="tile mstrip">
+  <p class="tile-h">Markets <span>Close ${esc(m.closeOn)}</span></p>
+  <div class="mrow">${m.markets.map((x) => `<div><span class="n">${esc(x.name)}</span><b class="${x.up ? "up" : "down"}">${x.up ? "▲" : "▼"} ${esc(x.change.replace(/^[+−]/, ""))}</b><span class="v">${esc(x.value)}</span></div>`).join("")}</div>
+</section>`;
+const STRIP_CSS = `
+.mrow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.4rem; margin-top: 0.55rem; }
+.mrow div { display: flex; flex-direction: column; min-width: 0; }
+.mrow .n { font-size: 0.7rem; color: var(--muted); font-weight: 600; white-space: nowrap; }
+.mrow b { font-size: clamp(0.78rem, 3.4vw, 0.95rem); font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.mrow .v { font-size: 0.66rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+`;
+
+/** The B tile for markets, as in round three. */
+function marketGrid(m: M) {
+  const [fx, ...rest] = [...m.markets].reverse();
+  return `<section class="tile">
+  <p class="tile-h">Markets <span>${esc(m.closeOn)}</span></p>
+  <div class="grid4">${rest.reverse().map((x) => `<div><span class="n">${esc(x.name)}</span><b class="${x.up ? "up" : "down"}">${x.up ? "▲" : "▼"} ${esc(x.change.replace(/^[+−]/, ""))}</b></div>`).join("")}</div>
+  ${fx ? `<p class="fx">${esc(fx.name)} <b>${esc(fx.value)}</b> <span class="${fx.up ? "up" : "down"}">${esc(fx.change)}</span></p>` : ""}
+</section>`;
+}
+
+/** b1 Stack: a weather band, a full-width price chart by the quarter hour, the markets as one strip. */
+function stack(m: M) {
+  const power = `<section class="tile">
+  <p class="tile-h">Electricity today</p>
+  <div class="e-head"><div class="tile-big">${esc(m.avg)}<small> c/kWh average</small></div>${powerFacts(m)}</div>
+  ${histogram(m, true, "6.5rem")}${legend}
+</section>`;
+  return { css: hero(m).css + BAND_CSS + HIST_CSS + STRIP_CSS + `.tile + .tile { margin-top: 0.6rem; }`, html: `${weatherBand(m)}${power}${marketStrip(m)}` };
+}
+
+/** b2 Pair: weather and markets as two tiles side by side, the price chart full width under them. */
+function pair(m: M) {
+  const steps = m.hours.filter((h) => [9, 12, 15, 18].includes(h.hour));
+  const cap = (s: string) => (s[0]?.toUpperCase() ?? "") + s.slice(1);
+  const weather = `<section class="tile sky wtile" data-sky="${m.sky}">
+  <div class="w-top"><p class="tile-h">${esc(m.place)}</p>${icon(m.sky, 30)}</div>
+  <div class="tile-big w-temp">${m.nowTemp !== undefined ? t(m.nowTemp) : esc(m.high)}°</div>
+  <p class="w-sub">${esc(cap(m.conditions))} · H ${esc(m.high)}° L ${esc(m.low)}°</p>
+  <ol class="w-steps">${steps.map((s) => `<li><span>${m.hh(s.hour)}</span><b>${t(s.temp)}°</b></li>`).join("")}</ol>
+</section>`;
+  const power = `<section class="tile">
+  <div class="e-head"><p class="tile-h">Electricity today</p>${powerFacts(m)}</div>
+  <div class="tile-big">${esc(m.avg)}<small> c/kWh average</small></div>
+  ${histogram(m, true, "6rem")}${legend}
+</section>`;
+  return {
+    css: hero(m).css + HIST_CSS + `
+.tiles { margin-top: 1.1rem; }
+.wtile { border: 0; display: flex; flex-direction: column; background: linear-gradient(165deg, var(--s1), var(--s2)); }
+.wtile .tile-h, .wtile .w-sub { color: rgba(255,255,255,.9); }
+.w-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.w-temp { font-size: 2.5rem; font-weight: 300; margin-top: 0.1rem; }
+.w-sub { margin: 0.2rem 0 0; font-size: 0.75rem; }
+.w-steps { display: flex; justify-content: space-between; margin: auto 0 0; padding: 0.5rem 0 0; list-style: none; border-top: 1px solid rgba(255,255,255,.28); }
+.w-steps li { display: flex; flex-direction: column; align-items: center; font-size: 0.7rem; } .w-steps span { opacity: .75; } .w-steps b { font-size: 0.85rem; font-weight: 600; }
+`,
+    html: `<div class="tiles">${weather}${marketGrid(m)}</div>${power}`,
+  };
+}
+
+/** b3 Tiles: as b, with the weather band and the price chart inside the electricity tile. */
+function tiles(m: M) {
+  const power = `<section class="tile">
+  <p class="tile-h">Electricity <span>today</span></p>
+  <div class="tile-big">${esc(m.avg)}<small> c avg</small></div>
+  <p class="tile-sub">${m.nowPrice !== null ? `Now ${m.nowPrice.toFixed(1)} · ` : ""}cheapest ${m.cheapest ? span(m, m.cheapest.h) : "—"}</p>
+  ${histogram(m, false, "4.6rem")}
+</section>`;
+  return { css: hero(m).css + BAND_CSS + HIST_CSS + `.tiles .hist { padding-left: 1.2rem; } .tiles .h-y { left: -1.2rem; }`, html: `${weatherBand(m)}<div class="tiles">${power}${marketGrid(m)}</div>` };
+}
+
+const ROUND_FOUR = `
+header h1.dateline { font-family: var(--serif); font-size: 2.1rem; font-weight: 700; letter-spacing: -0.01em; }
+`;
+
 // ─── The switcher ───
 
 export const VARIANTS = [
-  { key: "a", name: "Cards", build: cards },
-  { key: "b", name: "Hero", build: hero },
-  { key: "c", name: "Your day", build: yourDay },
-  { key: "now", name: "Current", build: null },
+  { key: "b1", name: "Stack", build: stack, round: 4 },
+  { key: "b2", name: "Pair", build: pair, round: 4 },
+  { key: "b3", name: "Tiles", build: tiles, round: 4 },
+  { key: "b", name: "Hero (round 3)", build: hero, round: 3 },
+  { key: "now", name: "Current", build: null, round: 0 },
+  // Round three's others, kept for the record and left out of the arrows.
+  { key: "a", name: "Cards", build: cards, round: -3 },
+  { key: "c", name: "Your day", build: yourDay, round: -3 },
 ];
 
 const SWITCHER = (current: string) => `
@@ -367,7 +538,7 @@ const SWITCHER = (current: string) => `
 </div>
 <script>
 (() => {
-  const keys = ${JSON.stringify(VARIANTS.map((v) => v.key))}, current = ${JSON.stringify(current)};
+  const keys = ${JSON.stringify(VARIANTS.filter((v) => v.round >= 0).map((v) => v.key))}, current = ${JSON.stringify(current)};
   const go = (step) => {
     const url = new URL(location.href);
     url.searchParams.set("variant", keys[(keys.indexOf(current) + step + keys.length) % keys.length]);
@@ -388,7 +559,12 @@ export function renderVariant(key: string, paper: Paper, owner: OwnerView, live:
   let html = renderPaper(paper, null, owner);
   if (variant.build) {
     const { css, html: widgets } = variant.build(model(paper, live));
-    html = html.replace(/<dl class="figures">[\s\S]*?<\/dl>/, widgets).replace("</style>", `${SERIF}${css}</style>`);
+    html = html.replace(/<dl class="figures">[\s\S]*?<\/dl>/, widgets).replace("</style>", `${SERIF}${css}${variant.round === 4 ? ROUND_FOUR : ""}</style>`);
+    if (variant.round === 4) {
+      html = html
+        .replace(/<nav class="topics"[\s\S]*?<\/nav>/, "")
+        .replace(/<p class="date">([^<]*)<\/p><h1>[^<]*<\/h1>/, '<h1 class="dateline">$1</h1>');
+    }
   }
   return html.replace("</body>", `${SWITCHER(variant.key)}</body>`);
 }

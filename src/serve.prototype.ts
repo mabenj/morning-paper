@@ -32,8 +32,8 @@ const server = Bun.serve({
     if (!paper) return app.fetch(new Request(request, { headers }));
     const owner = asReader ? null : { votes: store.votes(paper.id), notes: store.notesOn(paper.id), thisWeek: null };
     if (!live.has(paper.date)) live.set(paper.date, readLive(paper.date));
-    const html = renderVariant(url.searchParams.get("variant") ?? "a", paper, owner, await live.get(paper.date)!);
+    const html = renderVariant(url.searchParams.get("variant") ?? "b1", paper, owner, await live.get(paper.date)!);
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 });
-console.log(`PROTOTYPE paper designs on http://localhost:${server.port}/?variant=a (b, c, now)`);
+console.log(`PROTOTYPE paper designs on http://localhost:${server.port}/?variant=b1 (b2, b3, b, now)`);
