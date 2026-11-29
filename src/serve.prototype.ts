@@ -32,7 +32,7 @@ const server = Bun.serve({
     if (!paper) return app.fetch(new Request(request, { headers }));
     const owner = asReader ? null : { votes: store.votes(paper.id), notes: store.notesOn(paper.id), thisWeek: null };
     if (!live.has(paper.date)) live.set(paper.date, readLive(paper.date));
-    const html = renderVariant(url.searchParams.get("variant") ?? "b1", paper, owner, await live.get(paper.date)!);
+    const html = renderVariant(url.searchParams.get("variant") ?? "b1", paper, owner, await live.get(paper.date)!, url.searchParams.has("demo"));
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 });

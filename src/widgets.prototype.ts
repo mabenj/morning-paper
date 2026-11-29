@@ -14,7 +14,10 @@ type Paper = PaperView & { id: number };
 
 // ─── Live hourly figures (what production would have to save with the paper) ───
 
-export type Live = { hours: { hour: number; temp: number; symbol: number }[]; prices: (number | null)[]; quarters: number[] };
+export type Live = {
+  hours: { hour: number; temp: number; symbol: number; precip: number }[]; prices: (number | null)[]; quarters: number[];
+  roads: { hour: number; level: number; surface: string }[] | null;
+};
 
 const UA = { headers: { "user-agent": "morning-paper/0.1 (prototype)" } };
 const local = (date: string, hour: number) => {
@@ -23,19 +26,19 @@ const local = (date: string, hour: number) => {
 };
 
 export async function readLive(date: string): Promise<Live> {
-  const live: Live = { hours: [], prices: Array(24).fill(null), quarters: [] };
+  const live: Live = { hours: [], prices: Array(24).fill(null), quarters: [], roads: null };
   try {
     const url =
       "https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature" +
       "&storedquery_id=fmi::forecast::edited::weather::scandinavia::point::simple&place=Turku" +
-      `&starttime=${local(date, 6).toISOString()}&endtime=${local(date, 23).toISOString()}&timestep=60&parameters=Temperature,WeatherSymbol3`;
+      `&starttime=${local(date, 6).toISOString()}&endtime=${local(date, 23).toISOString()}&timestep=60&parameters=Temperature,WeatherSymbol3,Precipitation1h`;
     const xml = await (await fetch(url, UA)).text();
     const byTime = new Map<string, Record<string, number>>();
     const re = /<BsWfs:Time>([^<]+)<\/BsWfs:Time>\s*<BsWfs:ParameterName>([^<]+)<\/BsWfs:ParameterName>\s*<BsWfs:ParameterValue>([^<]+)<\/BsWfs:ParameterValue>/g;
     for (const [, t, name, v] of xml.matchAll(re)) if (!Number.isNaN(Number(v))) byTime.set(t!, { ...byTime.get(t!), [name!]: Number(v) });
     live.hours = [...byTime]
       .filter(([, p]) => p.Temperature !== undefined)
-      .map(([t, p]) => ({ hour: new Date(t).getHours(), temp: p.Temperature!, symbol: p.WeatherSymbol3 ?? 3 }));
+      .map(([t, p]) => ({ hour: new Date(t).getHours(), temp: p.Temperature!, symbol: p.WeatherSymbol3 ?? 3, precip: p.Precipitation1h ?? 0 }));
   } catch (e) { console.log("PROTOTYPE: no FMI hours", e); }
   try {
     const body = await (await fetch(`https://sahkotin.fi/prices?quarter&fix&vat&start=${local(date, 0).toISOString()}&end=${local(date, 24).toISOString()}`, UA)).json();
@@ -44,6 +47,16 @@ export async function readLive(date: string): Promise<Live> {
     live.quarters = (body.prices as { value: number }[]).map((p) => p.value);
     live.prices = byHour.map((l) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null));
   } catch (e) { console.log("PROTOTYPE: no prices", e); }
+  try {
+    // Fintraffic's road weather forecasts for the road sections around Turku: now, +2 h, +4 h, +6 h and +12 h.
+    const url = "https://tie.digitraffic.fi/api/weather/v2/forecast-sections/forecasts?xMin=22.1&yMin=60.4&xMax=22.4&yMax=60.52";
+    const body = await (await fetch(url, { headers: { "Digitraffic-User": "morning-paper/0.1 (prototype)" } })).json();
+    const LEVEL: Record<string, number> = { NORMAL_CONDITION: 0, POOR_CONDITION: 1, EXTREMELY_POOR_CONDITION: 2 };
+    live.roads = (body.forecastSections as { forecasts: { time: string; overallRoadCondition?: string; roadCondition?: string }[] }[])
+      .flatMap((section) => section.forecasts)
+      .filter((f) => f.overallRoadCondition! in LEVEL)
+      .map((f) => ({ hour: new Date(f.time).getHours(), level: LEVEL[f.overallRoadCondition!]!, surface: f.roadCondition ?? "" }));
+  } catch (e) { console.log("PROTOTYPE: no road conditions", e); }
   return live;
 }
 
@@ -86,6 +99,7 @@ function model(paper: Paper, live: Live) {
     level: Number.isNaN(avg) ? "" : avg < 5 ? "Cheap" : avg <= 15 ? "Normal" : "Pricey",
     prices, quarters: live.quarters, cheapest, dearest, nowPrice: nowHour === null ? null : prices[nowHour] ?? null, hh,
     markets, closeOn,
+    precip: precipLine(live.hours), daylight: daylight(paper.date), roads: roadsLine(live.roads), flag: flagDay(paper.date),
   };
 }
 type M = ReturnType<typeof model>;
@@ -420,9 +434,13 @@ function weatherBand(m: M, every = 3) {
   <div class="band-top">
     ${icon(m.sky, 44)}
     <div class="band-temp">${m.nowTemp !== undefined ? t(m.nowTemp) : esc(m.high)}°</div>
-    <div class="band-meta"><b>${esc(m.place)} · ${esc(cap(m.conditions))}</b><span>H ${esc(m.high)}° L ${esc(m.low)}° · ${esc(m.detail.replace(/, gusts.*$/, ""))}</span></div>
+    <div class="band-meta"><b>${esc(m.place)} · ${esc(cap(m.conditions))}</b><span>H ${esc(m.high)}° L ${esc(m.low)}° · ${esc(m.detail.split(", ").filter((d) => d.startsWith("wind")).join(", ").replace(/, gusts.*$/, ""))}</span><span class="precip">${esc(m.precip)}</span></div>
   </div>
   <ol class="band-steps">${steps.map((s) => `<li${s.hour === m.nowHour ? ' class="is-now"' : ""}><span>${m.hh(s.hour)}</span>${icon(skyOfSymbol(s.symbol), 18)}<b>${t(s.temp)}°</b></li>`).join("")}</ol>
+  <div class="band-foot">
+    <span>${SUNSET_ICON}${esc(m.daylight)}</span>
+    ${m.roads ? `<span class="roads${m.roads.level ? " bad" : ""}">${ROAD_ICON}${esc(m.roads.text)}</span>` : ""}
+  </div>
 </section>`;
 }
 const BAND_CSS = `
@@ -436,6 +454,11 @@ const BAND_CSS = `
 .band-steps li span { opacity: 0.75; } .band-steps li b { font-weight: 600; }
 .band-steps li.is-now span { opacity: 1; font-weight: 700; }
 @media (max-width: 480px) { .band-steps li { flex-direction: column; gap: 0.15rem; } }
+.band-meta .precip { opacity: 1; font-weight: 600; }
+.band-foot { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.35rem 1rem; margin-top: 0.6rem; padding-top: 0.55rem;
+  border-top: 1px solid rgba(255,255,255,.28); font-size: 0.76rem; }
+.band-foot span { display: inline-flex; align-items: center; gap: 0.35rem; }
+.band-foot .roads.bad { padding: 0.12rem 0.5rem; margin: -0.12rem 0; border-radius: 999px; background: #f3b13b; color: #2b1d00; font-weight: 700; }
 `;
 
 /** Markets as one strip of five figures. */
@@ -560,7 +583,102 @@ function tiles(m: M) {
 
 const ROUND_FOUR = `
 header h1.dateline { font-family: var(--serif); font-size: 2.1rem; font-weight: 700; letter-spacing: -0.01em; }
+header .flag { display: flex; align-items: center; gap: 0.45rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--soft); }
+header .flag svg { flex: none; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
 `;
+
+
+// ─── Round six: daylight, when the rain or snow comes, road conditions and flag days ───
+
+const SUNSET_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M17 18a5 5 0 0 0-10 0M12 3v6M4.2 10.2l1.4 1.4M1 18h2M21 18h2M18.4 11.6l1.4-1.4M3 22h18"/></svg>`;
+const ROAD_ICON = `<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3L4 21M16 3l4 18M12 4v3M12 10.5v3M12 17v3"/></svg>`;
+const FLAG_ICON = `<svg width="22" height="14" viewBox="0 0 18 11" aria-hidden="true"><rect width="18" height="11" style="fill:#fff"/><rect x="5" width="3" height="11" style="fill:#002f6c"/><rect y="4" width="18" height="3" style="fill:#002f6c"/></svg>`;
+
+/** "Snow from 15, about 3 mm", from the hourly forecast between 06 and 23. */
+function precipLine(hours: Live["hours"]) {
+  const wet = hours.filter((h) => h.precip >= 0.1);
+  const total = Math.round(hours.reduce((sum, h) => sum + h.precip, 0) * 10) / 10;
+  if (!wet.length || total < 0.2) return "Dry all day";
+  const kinds = wet.map((h) => skyOfSymbol(h.symbol) === "snow" ? ((h.symbol >= 71 && h.symbol <= 83) ? "Sleet" : "Snow") : "Rain");
+  const kind = [...new Set(kinds)].length > 1 ? (kinds.includes("Snow") ? "Snow and rain" : "Rain and sleet") : kinds[0]!;
+  const from = wet[0]!.hour, to = wet.at(-1)!.hour + 1, first = hours[0]?.hour ?? 6, last = (hours.at(-1)?.hour ?? 23) + 1;
+  const hh = (h: number) => String(h).padStart(2, "0");
+  const when = from <= first && to >= last ? "all day" : from <= first ? `until ${hh(to)}` : to >= last ? `from ${hh(from)}` : `${hh(from)}–${hh(to)}`;
+  return `${kind} ${when}, about ${total < 1 ? "<1" : Math.round(total)} mm`;
+}
+
+/** Sunrise and sunset by the usual solar formulas (as in NOAA's calculator), for Turku. */
+function sunTimes(day: Date, lat = 60.4518, lon = 22.2666) {
+  const rad = Math.PI / 180, dayMs = 86400000, J2000 = 2451545, J0 = 0.0009, e = rad * 23.4397;
+  const d = day.valueOf() / dayMs - 0.5 + 2440588 - J2000;
+  const lw = rad * -lon, phi = rad * lat;
+  const n = Math.round(d - J0 - lw / (2 * Math.PI));
+  const ds = J0 + lw / (2 * Math.PI) + n;
+  const M = rad * (357.5291 + 0.98560028 * ds);
+  const L = M + rad * (1.9148 * Math.sin(M) + 0.02 * Math.sin(2 * M) + 0.0003 * Math.sin(3 * M)) + rad * 102.9372 + Math.PI;
+  const dec = Math.asin(Math.sin(e) * Math.sin(L));
+  const transit = (a: number) => J2000 + a + 0.0053 * Math.sin(M) - 0.0069 * Math.sin(2 * L);
+  const w = Math.acos((Math.sin(rad * -0.833) - Math.sin(phi) * Math.sin(dec)) / (Math.cos(phi) * Math.cos(dec)));
+  const noon = transit(ds), set = transit(J0 + (w + lw) / (2 * Math.PI) + n), rise = noon - (set - noon);
+  const date = (j: number) => new Date((j + 0.5 - 2440588) * dayMs);
+  return { rise: date(rise), set: date(set) };
+}
+
+/** "Sun 08:51–15:21 · 6 h 30 min, 4 min shorter" */
+function daylight(date: string) {
+  const [y, mo, d] = date.split("-").map(Number);
+  const today = sunTimes(new Date(y!, mo! - 1, d!, 12)), before = sunTimes(new Date(y!, mo! - 1, d! - 1, 12));
+  const length = (s: { rise: Date; set: Date }) => Math.round((s.set.valueOf() - s.rise.valueOf()) / 60000);
+  const clock = (t: Date) => `${String(t.getHours()).padStart(2, "0")}:${String(t.getMinutes()).padStart(2, "0")}`;
+  const mins = length(today), change = mins - length(before);
+  return `Sun ${clock(today.rise)}–${clock(today.set)} · ${Math.floor(mins / 60)} h ${mins % 60} min, ${change === 0 ? "as yesterday" : `${Math.abs(change)} min ${change < 0 ? "shorter" : "longer"}`}`;
+}
+
+const SURFACES: Record<string, string> = {
+  ICE: "ice", FROST: "frost", SNOW: "snow", WET_SALTY: "wet and salted", WET: "wet", MOIST: "damp", MOIST_SALTY: "damp and salted",
+  PROBABLY_MOIST: "probably damp", PROBABLY_MOIST_SALTY: "probably damp", DRY: "dry",
+};
+
+/** "Roads normal", or "Roads poor from 15 · ice" when any section around Turku turns poor. */
+function roadsLine(roads: Live["roads"]) {
+  if (!roads?.length) return null;
+  const level = Math.max(...roads.map((r) => r.level));
+  if (!level) return { level, text: "Roads normal" };
+  const bad = roads.filter((r) => r.level === level);
+  const counts = new Map<string, number>();
+  for (const r of bad) counts.set(r.surface, (counts.get(r.surface) ?? 0) + 1);
+  const surface = SURFACES[[...counts].sort((a, b) => b[1] - a[1])[0]![0]] ?? "";
+  const from = Math.min(...bad.map((r) => r.hour));
+  return { level, text: `Roads ${level === 2 ? "very poor" : "poor"} from ${String(from).padStart(2, "0")}${surface ? ` · ${surface}` : ""}` };
+}
+
+/** Finland's official and established flag days, as the Ministry of the Interior lists them (intermin.fi/liputus). One-off days, such as elections and state visits, aren't here. */
+const FLAG_DAYS: Record<string, string> = {
+  "5.2": "J. L. Runeberg Day", "28.2": "Kalevala Day, the day of Finnish culture", "19.3": "Minna Canth Day, the day of equality",
+  "9.4": "Mikael Agricola Day, the day of the Finnish language", "27.4": "National Veterans' Day", "1.5": "May Day, the day of Finnish labour",
+  "9.5": "Europe Day", "12.5": "J. V. Snellman Day, the day of Finnishness", "4.6": "Flag Day of the Finnish Defence Forces",
+  "6.7": "Eino Leino Day, the day of poetry and summer", "1.10": "Miina Sillanpää Day, the day of civic participation",
+  "10.10": "Aleksis Kivi Day, the day of Finnish literature", "24.10": "United Nations Day", "6.11": "Finnish Swedish Heritage Day",
+  "20.11": "Day of the Rights of the Child", "6.12": "Independence Day", "8.12": "Jean Sibelius Day, the day of Finnish music",
+};
+function flagDay(date: string) {
+  const [y, mo, d] = date.split("-").map(Number) as [number, number, number];
+  const weekday = new Date(y, mo - 1, d).getDay();
+  const nthSunday = (n: number) => weekday === 0 && Math.ceil(d / 7) === n;
+  if (mo === 5 && nthSunday(2)) return "Mother's Day";
+  if (mo === 5 && nthSunday(3)) return "Remembrance Day for the fallen";
+  if (mo === 11 && nthSunday(2)) return "Father's Day";
+  if (mo === 6 && weekday === 6 && d >= 20 && d <= 26) return "Midsummer Day, the day of the Finnish flag";
+  if (mo === 8 && weekday === 6 && d > 24) return "Day of Finnish Nature";
+  return FLAG_DAYS[`${d}.${mo}`] ?? null;
+}
+
+/** ?demo=1: the bad-day states, to see how they look. */
+const DEMO = {
+  precip: "Snow from 15, about 3 mm",
+  roads: { level: 1, text: "Roads poor from 15 · ice" },
+  flag: "Independence Day",
+};
 
 // ─── The switcher ───
 
@@ -603,16 +721,19 @@ const SWITCHER = (current: string) => `
 </script>`;
 
 /** The live page with its row of figures swapped for the variant's widgets and the news set in serif, plus the switcher bar. */
-export function renderVariant(key: string, paper: Paper, owner: OwnerView, live: Live) {
+export function renderVariant(key: string, paper: Paper, owner: OwnerView, live: Live, demo = false) {
   const variant = VARIANTS.find((v) => v.key === key) ?? VARIANTS[0]!;
   let html = renderPaper(paper, null, owner);
   if (variant.build) {
-    const { css, html: widgets } = variant.build(model(paper, live));
+    const m = model(paper, live);
+    if (demo) Object.assign(m, DEMO);
+    const { css, html: widgets } = variant.build(m);
     html = html.replace(/<dl class="figures">[\s\S]*?<\/dl>/, widgets).replace("</style>", `${SERIF}${css}${variant.round >= 4 ? ROUND_FOUR : ""}</style>`);
     if (variant.round >= 4) {
       html = html
         .replace(/<nav class="topics"[\s\S]*?<\/nav>/, "")
-        .replace(/<p class="date">([^<]*)<\/p><h1>[^<]*<\/h1>/, '<h1 class="dateline">$1</h1>');
+        .replace(/<p class="date">([^<]*)<\/p><h1>[^<]*<\/h1>/, (_, date: string) =>
+          `<h1 class="dateline">${date}</h1>${m.flag ? `<p class="flag">${FLAG_ICON}Flag day · ${esc(m.flag)}</p>` : ""}`);
     }
   }
   return html.replace("</body>", `${SWITCHER(variant.key)}</body>`);
