@@ -106,7 +106,7 @@ let files = 0;
 /** A token file path of its own, in a folder that doesn't exist yet. */
 export const freshTokenFile = () => join(SCRATCH, String(++files), "claude-token");
 
-/** Recorded responses of the real feed sources, by host (coordinates in them changed to the test place's). */
+/** Recorded responses of the real feed sources, by host (coordinates in them changed to the test place's, and Fintraffic's times moved to the test morning). */
 const FEED_RECORDINGS: Record<string, string> = {
   "opendata.fmi.fi": "fmi-forecast.xml",
   "api.met.no": "metno-compact.json",
@@ -115,6 +115,7 @@ const FEED_RECORDINGS: Record<string, string> = {
   "query1.finance.yahoo.com": "yahoo-spark.json",
   "quote.cnbc.com": "cnbc-quotes.json",
   "data-api.ecb.europa.eu": "ecb-eurusd.csv",
+  "tie.digitraffic.fi": "digitraffic-forecasts.json",
 };
 
 /** The morning the feed recordings are for: 06:40 in Helsinki on Sunday 29.11.2026. */

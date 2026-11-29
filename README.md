@@ -2,7 +2,7 @@
 
 A short daily news paper of about ten items that Claude picks from the web, served as a small Bun app.
 
-Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with three Feed lines, shown in short as a row of figures (the day's weather, the electricity spot price and a Markets strip), then 2–3 Must-know stories, then the rest grouped by Topic. Each item shows its headline and why it matters; its summary opens on a tap. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
+Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with its date (and the flag day, if it is one), then the Feed lines as three widgets: the day's weather with the daylight and the roads, a chart of the day's electricity prices, and the Markets. Then come 2–3 Must-know stories, then the rest grouped by Topic. The stories are set in a Times-like serif. Each item shows its headline and why it matters; its summary opens on a tap. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
 
 TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No dependencies and no build step.
 
@@ -86,16 +86,21 @@ Two things tell the owner to come back:
 
 ### Feed lines
 
-The three lines above the Must-know items come from free, keyless data sources, fetched while Claude makes the paper. Their figures go from the source's answer to the page with only rounding for display, and never pass through Claude. Each feed tries its primary source, then its backup. A feed whose sources both fail leaves its figure out and says so in its place ("No prices this morning."). The paper is still made, and the job's output says which source failed and why.
+The lines above the Must-know items come from free, keyless data sources, fetched while Claude makes the paper. Their figures go from the source's answer to the page with only rounding for display, and never pass through Claude. Each feed tries its primary source, then its backup. A feed whose sources fail leaves its widget empty and says so ("No prices this morning."); the roads, which have no backup, are just left out. The paper is still made, and the job's output says which source failed and why.
+
+The paper saves what its widgets draw: the hourly forecast from 06 to 23, every price slot of the day, each Markets figure's change, and the roads. A paper made before the widgets shows its row of figures instead, and one made before that its lines in full.
 
 | Line | Primary | Backup |
 |---|---|---|
-| Weather, 06:00–23:00: low and high, conditions, precipitation, wind and gusts | [FMI open data](https://en.ilmatieteenlaitos.fi/open-data), edited forecast | [MET Norway Locationforecast](https://api.met.no/weatherapi/locationforecast/2.0/documentation) |
-| Spot price for Finland, c/kWh incl. VAT: range, average, the 4 dearest hours | [sahkotin.fi](https://sahkotin.fi/api) | [spot-hinta.fi](https://api.spot-hinta.fi/swagger/ui) |
-| OMX Helsinki 25, S&P 500, Nasdaq Composite, STOXX 600 at the previous close | Yahoo Finance `v7/finance/spark` | CNBC's quote service |
+| Weather, 06:00–23:00: low and high, conditions, wind, each hour's temperature, sky and precipitation | [FMI open data](https://en.ilmatieteenlaitos.fi/open-data), edited forecast | [MET Norway Locationforecast](https://api.met.no/weatherapi/locationforecast/2.0/documentation) |
+| Roads around the place: normal, poor or very poor, from when, and the surface | [Fintraffic road weather forecasts](https://www.digitraffic.fi/en/road-traffic/), via Digitraffic | none |
+| Spot price for Finland, c/kWh incl. VAT: every slot of the day, its average, the 4 cheapest and 4 dearest hours | [sahkotin.fi](https://sahkotin.fi/api) | [spot-hinta.fi](https://api.spot-hinta.fi/swagger/ui) |
+| OMX Helsinki 25, S&P 500, Nasdaq Composite, STOXX 600: the change at the previous close | Yahoo Finance `v7/finance/spark` | CNBC's quote service |
 | EUR/USD | [ECB euro reference rate](https://data-api.ecb.europa.eu) | Yahoo Finance `EURUSD=X` |
 
-The footer credits the source each line came from, as FMI and MET Norway (CC BY 4.0) and the ECB ask. Every request sends the User-Agent `morning-paper/0.1`. Yahoo and CNBC refuse requests without one, and MET Norway asks for one that identifies the client.
+Two things on the page need no feed. Sunrise, sunset and the day's length are worked out from `MORNING_PAPER_LATLON`. The flag days are the Ministry of the Interior's official and established ones, in `src/flagdays.ts`; one-off flag days, such as election days, aren't known.
+
+The footer credits the source each line came from, as FMI, MET Norway and Fintraffic (CC BY 4.0) and the ECB ask. Every request sends the User-Agent `morning-paper/0.1`. Yahoo and CNBC refuse requests without one, and MET Norway asks for one that identifies the client.
 
 The index sources have no official API: Yahoo's terms forbid automated collection, and CNBC's endpoint is its website's backend. No keyless source with clean terms covers these four indices. The paper makes one call a day.
 

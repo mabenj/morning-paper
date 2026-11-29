@@ -19,6 +19,8 @@ export const longDate = (date: string) => words(noon(date), { ...LONG, year: "nu
 export const dateWithoutYear = (date: string) => words(noon(date), { ...LONG, timeZone: "UTC" });
 /** A date as day and short month: "14 Mar". */
 export const shortDate = (date: string) => words(noon(date), { day: "numeric", month: "short", timeZone: "UTC" });
+/** A date as short weekday, day and short month: "Fri 27 Nov". */
+export const shortDayDate = (date: string) => words(noon(date), { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
 
 /** A moment's local day: "Sunday 14 March 2027". */
 export const localDay = (moment: Date) => words(moment, { ...LONG, year: "numeric" });

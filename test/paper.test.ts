@@ -6,9 +6,9 @@ test("today's paper opens with the Must-know items, then the rest under their To
   const { app } = build();
   expect(await app.job("make-paper")).toBe(0);
 
-  // The order of the sections themselves, after the bar of links to them.
+  // The order of the sections themselves, after the widgets.
   const { html } = await page(app);
-  const text = plain(html.slice(html.indexOf("</nav>", html.indexOf('<nav class="topics"'))));
+  const text = plain(html.slice(html.indexOf('<section id="must-know"')));
   const order = [
     "Must-know",
     "Examplia's parliament passes the rail link budget",
@@ -148,20 +148,19 @@ test("an item's summary is folded away until the reader opens it", async () => {
   expect(html).not.toContain("<details open");
 });
 
-test("the paper says how many stories it has and about how long it takes to read", async () => {
-  const { app } = build();
-  await app.job("make-paper");
-
-  expect(plain((await page(app)).html)).toMatch(/Saturday 14 March 2026 8 stories, [1-9] minutes?/);
-});
-
-test("the Topics bar links each section of the paper", async () => {
+test("the paper is headed by its date, with the widgets straight under it", async () => {
   const { app } = build();
   await app.job("make-paper");
 
   const { html } = await page(app);
-  const bar = html.slice(html.indexOf('<nav class="topics"'), html.indexOf("</nav>", html.indexOf('<nav class="topics"')));
-  const targets = [...bar.matchAll(/href="#([^"]+)"/g)].map(([, id]) => id);
-  expect(targets).toEqual(["must-know", "lakeside", "cycling", "space", "open-source"]);
-  for (const id of targets) expect(html).toContain(`<section id="${id}"`);
+  expect(html).toContain('<h1 class="dateline">Saturday 14 March 2026</h1>');
+  expect(plain(html)).toMatch(/Archive Saturday 14 March 2026 Weather/);
+  expect(html).not.toContain('class="flag"');
+});
+
+test("a flag day is named under the date", async () => {
+  const { app } = build({ now: new Date("2026-12-06T05:00:00Z") });
+  await app.job("make-paper");
+
+  expect(plain((await page(app)).html)).toContain("Sunday 6 December 2026 Flag day · Independence Day");
 });
