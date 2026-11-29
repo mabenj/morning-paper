@@ -71,7 +71,7 @@ function model(paper: Paper, live: Live) {
     const m = part.match(/^(.+?) ([\d,.]+) ([+-][\d.]+%)(.*)$/);
     if (!m) return [];
     const name = m[1] === "OMX Helsinki 25" ? "OMXH25" : m[1]!;
-    return [{ name, value: m[2]!, change: minus(m[3]!), up: !m[3]!.startsWith("-"), note: m[4]!.replace(/[()]/g, "").trim() }];
+    return [{ name, full: m[1]!, value: m[2]!, change: minus(m[3]!), up: !m[3]!.startsWith("-"), note: m[4]!.replace(/[()]/g, "").trim() }];
   });
   const prices = live.prices;
   const known = prices.flatMap((p, h) => (p === null ? [] : [{ h, p }]));
@@ -462,13 +462,59 @@ function marketGrid(m: M) {
 }
 
 /** b1 Stack: a weather band, a full-width price chart by the quarter hour, the markets as one strip. */
-function stack(m: M) {
+function stack(m: M, markets: (m: M) => string = marketStrip, marketsCss = STRIP_CSS) {
   const power = `<section class="tile">
   <p class="tile-h">Electricity today</p>
-  <div class="e-head"><div class="tile-big">${esc(m.avg)}<small> c/kWh average</small></div>${powerFacts(m)}</div>
+  <div class="tile-big">${esc(m.avg)}<small> c/kWh average</small></div>
   ${histogram(m, true, "6.5rem")}${legend}
 </section>`;
-  return { css: hero(m).css + BAND_CSS + HIST_CSS + STRIP_CSS + `.tile + .tile { margin-top: 0.6rem; }`, html: `${weatherBand(m)}${power}${marketStrip(m)}` };
+  return { css: hero(m).css + BAND_CSS + HIST_CSS + MKT_CSS + marketsCss + `.tile + .tile { margin-top: 0.6rem; }`, html: `${weatherBand(m)}${power}${markets(m)}` };
+}
+
+// ─── Round five: b1 Stack without the price facts, and three clearer markets widgets ───
+
+const mHead = (m: M) => `<p class="tile-h">Markets <span>At the close, ${esc(m.closeOn)}</span></p>`;
+const signed = (x: M["markets"][number]) => `<b class="${x.up ? "up" : "down"}">${esc(x.change)}</b>`;
+const MKT_CSS = `
+.mlist { margin: 0.45rem 0 0; padding: 0; list-style: none; }
+.mlist li { display: grid; grid-template-columns: 1fr auto 4.4rem; align-items: baseline; gap: 0.8rem; padding: 0.42rem 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.mlist li:first-child { border-top: 0; }
+.mlist .n { font-size: 0.88rem; font-weight: 600; } .mlist .n small { margin-left: 0.3rem; font-weight: 500; color: var(--muted); font-size: 0.72rem; }
+.mlist .v { font-size: 0.85rem; color: var(--muted); text-align: right; }
+.mlist b { font-size: 0.88rem; text-align: right; }
+.mbars li { grid-template-columns: 6.2rem 1fr 4rem; align-items: center; }
+.mbar { position: relative; height: 0.55rem; }
+.mbar::before { content: ""; position: absolute; left: 50%; top: -0.2rem; bottom: -0.2rem; border-left: 1px solid var(--muted); opacity: 0.5; }
+.mbar i { position: absolute; top: 0; bottom: 0; border-radius: 2px; }
+.mbar i.up { left: 50%; background: var(--up); } .mbar i.down { right: 50%; background: var(--down); }
+.mlead { display: grid; grid-template-columns: auto 1fr; gap: 1.2rem; align-items: center; margin-top: 0.5rem; }
+.mlead .big-n { font-size: 0.78rem; color: var(--muted); font-weight: 600; }
+.mlead .big-c { font-size: 1.9rem; font-weight: 650; letter-spacing: -0.03em; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.mlead .big-v { font-size: 0.75rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.mlead ul { margin: 0; padding: 0 0 0 1.2rem; list-style: none; border-left: 1px solid var(--line); }
+.mlead li { display: flex; justify-content: space-between; gap: 0.6rem; padding: 0.12rem 0; font-size: 0.85rem; font-variant-numeric: tabular-nums; }
+.mlead li span { color: var(--soft); }
+`;
+
+/** List: each figure on its own row, full name, close and signed change. */
+const marketList = (m: M) => `<section class="tile">${mHead(m)}
+<ul class="mlist">${m.markets.map((x) => `<li><span class="n">${esc(x.full)}${x.note ? `<small>${esc(x.note)}</small>` : ""}</span><span class="v">${esc(x.value)}</span>${signed(x)}</li>`).join("")}</ul></section>`;
+
+/** Bars: each change as a bar either side of zero, so up and down read at a glance. */
+function marketBars(m: M) {
+  const pct = (x: M["markets"][number]) => Math.abs(parseFloat(x.change.replace("−", "-")));
+  const max = Math.max(0.5, ...m.markets.map(pct));
+  return `<section class="tile">${mHead(m)}
+<ul class="mlist mbars">${m.markets.map((x) => `<li><span class="n">${esc(x.name)}</span><span class="mbar"><i class="${x.up ? "up" : "down"}" style="width:${((pct(x) / max) * 50).toFixed(1)}%"></i></span>${signed(x)}</li>`).join("")}</ul></section>`;
+}
+
+/** Lead: Helsinki large, the others as a short list beside it. */
+function marketLead(m: M) {
+  const [lead, ...rest] = m.markets;
+  if (!lead) return "";
+  return `<section class="tile">${mHead(m)}
+<div class="mlead"><div><div class="big-n">${esc(lead.full)}</div><div class="big-c ${lead.up ? "up" : "down"}">${esc(lead.change)}</div><div class="big-v">${esc(lead.value)}</div></div>
+<ul>${rest.map((x) => `<li><span>${esc(x.name)}</span>${signed(x)}</li>`).join("")}</ul></div></section>`;
 }
 
 /** b2 Pair: weather and markets as two tiles side by side, the price chart full width under them. */
@@ -519,10 +565,13 @@ header h1.dateline { font-family: var(--serif); font-size: 2.1rem; font-weight: 
 // ─── The switcher ───
 
 export const VARIANTS = [
-  { key: "b1", name: "Stack", build: stack, round: 4 },
-  { key: "b2", name: "Pair", build: pair, round: 4 },
-  { key: "b3", name: "Tiles", build: tiles, round: 4 },
-  { key: "b", name: "Hero (round 3)", build: hero, round: 3 },
+  { key: "b1", name: "Stack · List", build: (m: M) => stack(m, marketList, ""), round: 5 },
+  { key: "b1b", name: "Stack · Bars", build: (m: M) => stack(m, marketBars, ""), round: 5 },
+  { key: "b1c", name: "Stack · Lead", build: (m: M) => stack(m, marketLead, ""), round: 5 },
+  { key: "b1-r4", name: "Stack (round 4)", build: (m: M) => stack(m), round: 4 },
+  { key: "b2", name: "Pair", build: pair, round: -4 },
+  { key: "b3", name: "Tiles", build: tiles, round: -4 },
+  { key: "b", name: "Hero (round 3)", build: hero, round: -3 },
   { key: "now", name: "Current", build: null, round: 0 },
   // Round three's others, kept for the record and left out of the arrows.
   { key: "a", name: "Cards", build: cards, round: -3 },
@@ -559,8 +608,8 @@ export function renderVariant(key: string, paper: Paper, owner: OwnerView, live:
   let html = renderPaper(paper, null, owner);
   if (variant.build) {
     const { css, html: widgets } = variant.build(model(paper, live));
-    html = html.replace(/<dl class="figures">[\s\S]*?<\/dl>/, widgets).replace("</style>", `${SERIF}${css}${variant.round === 4 ? ROUND_FOUR : ""}</style>`);
-    if (variant.round === 4) {
+    html = html.replace(/<dl class="figures">[\s\S]*?<\/dl>/, widgets).replace("</style>", `${SERIF}${css}${variant.round >= 4 ? ROUND_FOUR : ""}</style>`);
+    if (variant.round >= 4) {
       html = html
         .replace(/<nav class="topics"[\s\S]*?<\/nav>/, "")
         .replace(/<p class="date">([^<]*)<\/p><h1>[^<]*<\/h1>/, '<h1 class="dateline">$1</h1>');
