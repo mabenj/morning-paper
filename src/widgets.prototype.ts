@@ -1,0 +1,394 @@
+// PROTOTYPE, throwaway: round three of the paper page, on top of Skim as it is in page.ts.
+// Question: with the news set in a Times-like serif, what should the weather, electricity and markets widgets look like?
+// Three variants switched with ?variant= and the bar at the bottom: a Cards, b Hero, c Your day. "now" is the live page.
+// The widgets want hourly figures the saved paper doesn't keep, so the prototype reads today's from FMI and sahkotin.fi.
+// Run with `bun run prototype`. Not used by the app; the winner gets rewritten into page.ts and feeds.ts.
+import type { OwnerView, PaperView } from "./page";
+import { renderPaper } from "./page";
+
+const esc = (text: string) =>
+  text.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+const minus = (text: string) => text.replace(/(^|[\s(…])-(?=\d)/g, "$1−");
+
+type Paper = PaperView & { id: number };
+
+// ─── Live hourly figures (what production would have to save with the paper) ───
+
+export type Live = { hours: { hour: number; temp: number; symbol: number }[]; prices: (number | null)[] };
+
+const UA = { headers: { "user-agent": "morning-paper/0.1 (prototype)" } };
+const local = (date: string, hour: number) => {
+  const [y, m, d] = date.split("-").map(Number);
+  return new Date(y!, m! - 1, d!, hour);
+};
+
+export async function readLive(date: string): Promise<Live> {
+  const live: Live = { hours: [], prices: Array(24).fill(null) };
+  try {
+    const url =
+      "https://opendata.fmi.fi/wfs?service=WFS&version=2.0.0&request=getFeature" +
+      "&storedquery_id=fmi::forecast::edited::weather::scandinavia::point::simple&place=Turku" +
+      `&starttime=${local(date, 6).toISOString()}&endtime=${local(date, 23).toISOString()}&timestep=60&parameters=Temperature,WeatherSymbol3`;
+    const xml = await (await fetch(url, UA)).text();
+    const byTime = new Map<string, Record<string, number>>();
+    const re = /<BsWfs:Time>([^<]+)<\/BsWfs:Time>\s*<BsWfs:ParameterName>([^<]+)<\/BsWfs:ParameterName>\s*<BsWfs:ParameterValue>([^<]+)<\/BsWfs:ParameterValue>/g;
+    for (const [, t, name, v] of xml.matchAll(re)) if (!Number.isNaN(Number(v))) byTime.set(t!, { ...byTime.get(t!), [name!]: Number(v) });
+    live.hours = [...byTime]
+      .filter(([, p]) => p.Temperature !== undefined)
+      .map(([t, p]) => ({ hour: new Date(t).getHours(), temp: p.Temperature!, symbol: p.WeatherSymbol3 ?? 3 }));
+  } catch (e) { console.log("PROTOTYPE: no FMI hours", e); }
+  try {
+    const body = await (await fetch(`https://sahkotin.fi/prices?quarter&fix&vat&start=${local(date, 0).toISOString()}&end=${local(date, 24).toISOString()}`, UA)).json();
+    const byHour = Array.from({ length: 24 }, () => [] as number[]);
+    for (const p of body.prices as { date: string; value: number }[]) byHour[new Date(p.date).getHours()]!.push(p.value);
+    live.prices = byHour.map((l) => (l.length ? l.reduce((a, b) => a + b, 0) / l.length : null));
+  } catch (e) { console.log("PROTOTYPE: no prices", e); }
+  return live;
+}
+
+// ─── What the widgets show ───
+
+type Sky = "sun" | "partly" | "cloud" | "rain" | "snow";
+const skyOf = (words: string): Sky =>
+  /snow|sleet/.test(words) ? "snow" : /rain|shower|thunder/.test(words) ? "rain" : /partly/.test(words) ? "partly" : /clear/.test(words) ? "sun" : "cloud";
+const skyOfSymbol = (s: number): Sky =>
+  s === 1 ? "sun" : s === 2 ? "partly" : (s >= 41 && s <= 53) || s >= 71 && s <= 83 ? "snow" : (s >= 21 && s <= 33) || (s >= 61 && s <= 64) ? "rain" : "cloud";
+
+function model(paper: Paper, live: Live) {
+  const w = paper.lines?.weather?.brief;
+  const s = paper.lines?.spot?.brief;
+  const parts = (w?.under[0] ?? "").split(", ");
+  const [low, high] = (w?.figure.match(/(-?\d+)…(-?\d+)/)?.slice(1) ?? ["", ""]).map((t) => minus(t));
+  const now = new Date();
+  const isToday = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}` === paper.date;
+  const nowHour = isToday ? now.getHours() : null;
+  const nowTemp = live.hours.find((h) => h.hour === nowHour)?.temp;
+  const marketsText = paper.lines?.markets?.text ?? "";
+  // "Friday 27 November" → "Fri 27 Nov"
+  const closeOn = (marketsText.match(/close on ([^:]+):/)?.[1] ?? "").replace(/^(\w{3})\w* (\d+) (\w{3})\w*$/, "$1 $2 $3");
+  const markets = marketsText.replace(/^[^:]*: /, "").split(" · ").flatMap((part) => {
+    const m = part.match(/^(.+?) ([\d,.]+) ([+-][\d.]+%)(.*)$/);
+    if (!m) return [];
+    const name = m[1] === "OMX Helsinki 25" ? "OMXH25" : m[1]!;
+    return [{ name, value: m[2]!, change: minus(m[3]!), up: !m[3]!.startsWith("-"), note: m[4]!.replace(/[()]/g, "").trim() }];
+  });
+  const prices = live.prices;
+  const known = prices.flatMap((p, h) => (p === null ? [] : [{ h, p }]));
+  const cheapest = known.length ? known.reduce((a, b) => (b.p < a.p ? b : a)) : null;
+  const dearest = known.length ? known.reduce((a, b) => (b.p > a.p ? b : a)) : null;
+  const avg = s ? Number(s.figure) : NaN;
+  const hh = (h: number) => String(h).padStart(2, "0");
+  return {
+    place: w?.label ?? "Weather", low, high, conditions: parts[0] ?? "", detail: parts.slice(1).join(", "),
+    sky: skyOf(parts[0] ?? ""), hours: live.hours, nowHour, nowTemp,
+    avg: s?.figure ?? "—", avgN: avg, range: s?.under[1]?.split(", dearest ")[0] ?? "", dearSpan: s?.under[1]?.split(", dearest ")[1] ?? "",
+    level: Number.isNaN(avg) ? "" : avg < 5 ? "Cheap" : avg <= 15 ? "Normal" : "Pricey",
+    prices, cheapest, dearest, nowPrice: nowHour === null ? null : prices[nowHour] ?? null, hh,
+    markets, closeOn,
+  };
+}
+type M = ReturnType<typeof model>;
+
+// ─── Drawing ───
+
+const CLOUD = "M7 17h10a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.3 10.35 3.4 3.4 0 0 0 7 17z";
+function icon(sky: Sky, size = 24) {
+  const sun = (cx: number, cy: number, r: number) =>
+    `<circle cx="${cx}" cy="${cy}" r="${r}"/>` +
+    [0, 45, 90, 135, 180, 225, 270, 315].map((a) => {
+      const c = Math.cos((a * Math.PI) / 180), s = Math.sin((a * Math.PI) / 180);
+      return `<path d="M${cx + c * (r + 2)} ${cy + s * (r + 2)}L${cx + c * (r + 3.6)} ${cy + s * (r + 3.6)}"/>`;
+    }).join("");
+  const body = {
+    sun: sun(12, 12, 4.2),
+    partly: `${sun(8.5, 8.5, 3)}<path d="${CLOUD}" transform="translate(2 1.5) scale(.88)" fill="var(--icon-bg, transparent)"/>`,
+    cloud: `<path d="${CLOUD}"/>`,
+    rain: `<path d="${CLOUD}" transform="translate(0 -3)"/><path d="M9 17.5l-1 3M13 17.5l-1 3M17 17.5l-1 3"/>`,
+    snow: `<path d="${CLOUD}" transform="translate(0 -3)"/><path d="M8.5 18.5h.01M12 20h.01M15.5 18.5h.01M10.2 21.6h.01M13.8 21.6h.01" stroke-width="2.4"/>`,
+  }[sky];
+  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+}
+
+/** A smooth line through the points (Catmull-Rom as Béziers). */
+const smooth = (pts: { x: number; y: number }[]) =>
+  pts.map((p, i) => {
+    if (!i) return `M${p.x.toFixed(2)} ${p.y.toFixed(2)}`;
+    const a = pts[i - 2] ?? pts[i - 1]!, b = pts[i - 1]!, d = pts[i + 1] ?? p;
+    const f = (n: number) => n.toFixed(2);
+    return `C${f(b.x + (p.x - a.x) / 6)} ${f(b.y + (p.y - a.y) / 6)} ${f(p.x - (d.x - b.x) / 6)} ${f(p.y - (d.y - b.y) / 6)} ${f(p.x)} ${f(p.y)}`;
+  }).join("");
+
+/** The day's temperatures as a line over 0…100 × 0…h, hours `from`…`to` across. */
+function tempPath(hours: M["hours"], from: number, to: number, h: number, pad = 4) {
+  if (hours.length < 2) return { line: "", area: "", y: () => h / 2, x: () => 0 };
+  const temps = hours.map((p) => p.temp);
+  const lo = Math.min(...temps) - 0.5, hi = Math.max(...temps) + 0.5;
+  const x = (hour: number) => ((hour - from) / (to - from)) * 100;
+  const y = (t: number) => pad + (1 - (t - lo) / (hi - lo)) * (h - 2 * pad);
+  const pts = hours.map((p) => ({ x: x(p.hour), y: y(p.temp) }));
+  const line = smooth(pts);
+  return { line, area: `${line}L${pts.at(-1)!.x} ${h}L${pts[0]!.x} ${h}Z`, y, x };
+}
+
+/** 24 hourly price bars over 0…100 × 0…h; the day's four cheapest hours green, its four dearest warm. */
+function priceBars(prices: (number | null)[], h: number, nowHour: number | null) {
+  const max = Math.max(1, ...prices.map((p) => p ?? 0));
+  const sorted = prices.filter((p): p is number => p !== null).sort((a, b) => a - b);
+  const barClass = (p: number) => (p <= sorted[3]! ? "cheap" : p >= sorted.at(-4)! ? "dear" : "");
+  return prices.map((p, i) => {
+    if (p === null) return "";
+    const bh = Math.max(1.5, (p / max) * h);
+    return `<rect x="${(i * 100) / 24 + 0.5}" y="${(h - bh).toFixed(2)}" width="${100 / 24 - 1}" height="${bh.toFixed(2)}" rx=".6" class="${[barClass(p), i === nowHour ? "now" : ""].join(" ").trim()}"/>`;
+  }).join("");
+}
+
+const svg = (h: number, body: string, height: string) =>
+  `<svg class="chart" style="height:${height}" viewBox="0 0 100 ${h}" preserveAspectRatio="none" aria-hidden="true">${body}</svg>`;
+const axis = (ticks: [string, number][]) => `<div class="axis">${ticks.map(([t, pct]) => `<span style="left:${pct}%">${t}</span>`).join("")}</div>`;
+const t = (n: number) => minus(String(Math.round(n)));
+
+// ─── Shared look: the serif news ───
+
+const SERIF = `
+:root { --serif: "Times New Roman", Times, Tinos, "Liberation Serif", "Noto Serif", serif;
+  --cheap: #2f8f5b; --dear: #d9622b; --bar: #c9cdd2; --wcard: #ffffff; }
+@media (prefers-color-scheme: dark) { :root { --cheap: #5cc58a; --dear: #f08a56; --bar: #3a403c; --wcard: #1a1d1b; } }
+header h1, article h3, article .why, details > p { font-family: var(--serif); }
+header h1 { font-size: 2.2rem; font-weight: 700; letter-spacing: -0.01em; }
+article h3 { font-size: 1.34rem; line-height: 1.22; letter-spacing: 0; font-weight: 700; }
+article .why { font-size: 1.1rem; line-height: 1.45; }
+details > p { font-size: 1.06rem; line-height: 1.5; }
+.chart { display: block; width: 100%; overflow: visible; }
+.chart path, .chart line { vector-effect: non-scaling-stroke; }
+.axis { position: relative; height: 1rem; margin-top: 0.25rem; font-size: 0.68rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.axis span { position: absolute; transform: translateX(-50%); }
+.axis span:first-child { transform: none; } .axis span:last-child { transform: translateX(-100%); }
+rect { fill: var(--bar); } rect.cheap { fill: var(--cheap); } rect.dear { fill: var(--dear); }
+.sky { color: #fff; background: linear-gradient(165deg, var(--s1), var(--s2)); --icon-bg: var(--s1); }
+.sky[data-sky=sun] { --s1: #2f6fcf; --s2: #7fb6ef; } .sky[data-sky=partly] { --s1: #3f6ea6; --s2: #9dbddb; }
+.sky[data-sky=cloud] { --s1: #56687d; --s2: #9aa8b7; } .sky[data-sky=rain] { --s1: #354556; --s2: #6c7f94; }
+.sky[data-sky=snow] { --s1: #5c7c9e; --s2: #b3c6d9; }
+@media (prefers-color-scheme: dark) { .sky { filter: brightness(0.78) saturate(0.95); } }
+.sky .axis { color: rgba(255,255,255,.75); }
+.up { color: var(--up); } .down { color: var(--down); }
+`;
+
+// ─── a Cards: three equal widgets in a row, a carousel on a phone ───
+
+function cards(m: M) {
+  const tp = tempPath(m.hours, 6, 23, 34);
+  const nowX = m.nowHour !== null && m.nowHour >= 6 && m.nowHour <= 23 ? tp.x(m.nowHour) : null;
+  const weather = `<section class="card sky" data-sky="${m.sky}">
+  <div class="card-h"><span>${esc(m.place)}</span>${icon(m.sky, 22)}</div>
+  <div class="big">${m.nowTemp !== undefined ? t(m.nowTemp) : esc(m.high)}°</div>
+  <p class="sub">${esc(m.conditions[0]?.toUpperCase() + m.conditions.slice(1))}<br>H ${esc(m.high)}° · L ${esc(m.low)}°</p>
+  <div class="foot">${svg(34, `<path d="${tp.area}" fill="rgba(255,255,255,.18)"/><path d="${tp.line}" fill="none" stroke="#fff" stroke-width="2"/>${nowX === null ? "" : `<line x1="${nowX}" x2="${nowX}" y1="0" y2="34" stroke="rgba(255,255,255,.7)" stroke-dasharray="2 2"/>`}`, "2.4rem")}
+  ${axis([["06", 0], ["12", 35.3], ["18", 70.6], ["23", 100]])}</div>
+</section>`;
+  const power = `<section class="card">
+  <div class="card-h"><span>Electricity</span><span class="chip ${m.level === "Cheap" ? "cheap" : m.level === "Pricey" ? "dear" : ""}">${m.level}</span></div>
+  <div class="big">${esc(m.avg)}<small>c/kWh</small></div>
+  <p class="sub">Day's average<br>${m.nowPrice !== null ? `Now ${m.nowPrice.toFixed(1)} c · ` : ""}dearest ${esc(m.dearSpan)}</p>
+  <div class="foot">${svg(34, priceBars(m.prices, 34, m.nowHour), "2.4rem")}${axis([["00", 0], ["06", 25], ["12", 50], ["18", 75], ["24", 100]])}</div>
+</section>`;
+  const markets = `<section class="card">
+  <div class="card-h"><span>Markets</span><span>${esc(m.closeOn)}</span></div>
+  <ul class="tickers">${m.markets.map((x) => `<li><span class="n">${esc(x.name)}</span><span class="v">${esc(x.value)}</span><span class="pill ${x.up ? "up" : "down"}">${esc(x.change)}</span></li>`).join("")}</ul>
+</section>`;
+  return {
+    css: `
+.wx { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.6rem; margin: 1.3rem 0 0.4rem; }
+@media (max-width: 600px) { .wx { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 74%; overflow-x: auto;
+  scroll-snap-type: x mandatory; margin-inline: -1.1rem; padding: 0 1.1rem 0.2rem; scroll-padding-inline: 1.1rem; scrollbar-width: none; }
+  .wx::-webkit-scrollbar { display: none; } .wx > * { scroll-snap-align: start; } }
+.card { display: flex; flex-direction: column; min-width: 0; min-height: 12.2rem; padding: 0.85rem 0.9rem 0.75rem; border-radius: 20px;
+  background: var(--wcard); border: 1px solid var(--line); box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 14px rgba(0,0,0,.04); }
+.card.sky { border: 0; background: linear-gradient(165deg, var(--s1), var(--s2)); }
+.card-h { display: flex; justify-content: space-between; align-items: center; font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.sky .card-h { color: rgba(255,255,255,.9); }
+.big { margin: 0.45rem 0 0.15rem; font-size: 2.5rem; font-weight: 600; line-height: 1; letter-spacing: -0.045em; font-variant-numeric: tabular-nums; }
+.big small { margin-left: 0.25rem; font-size: 0.8rem; font-weight: 600; letter-spacing: 0; color: var(--muted); }
+.sub { margin: 0; font-size: 0.78rem; line-height: 1.4; color: var(--muted); }
+.sky .sub { color: rgba(255,255,255,.88); }
+.foot { margin-top: auto; padding-top: 0.6rem; }
+.chip { padding: 0.15rem 0.5rem; border-radius: 999px; background: var(--accent-soft); color: var(--accent); font-size: 0.7rem; }
+.chip.cheap { color: var(--cheap); background: color-mix(in srgb, var(--cheap) 14%, transparent); }
+.chip.dear { color: var(--dear); background: color-mix(in srgb, var(--dear) 14%, transparent); }
+rect.now { stroke: var(--ink); stroke-width: .5; }
+.tickers { margin: 0.5rem 0 0; padding: 0; list-style: none; }
+.tickers li { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 0.5rem; padding: 0.32rem 0; border-top: 1px solid var(--line); }
+.tickers li:first-child { border-top: 0; }
+.tickers .n { font-size: 0.82rem; font-weight: 600; }
+.tickers .v { grid-row: 2; font-size: 0.7rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pill { grid-row: span 2; padding: 0.2rem 0.45rem; border-radius: 7px; font-size: 0.78rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.pill.up { color: #fff; background: var(--up); } .pill.down { color: #fff; background: var(--down); }
+@media (prefers-color-scheme: dark) { .pill.up, .pill.down { color: #101211; } }
+`,
+    html: `<div class="wx">${weather}${power}${markets}</div>`,
+  };
+}
+
+// ─── b Hero: weather as one large widget with the day in steps, electricity and markets as two tiles under it ───
+
+function hero(m: M) {
+  const steps = [6, 9, 12, 15, 18, 21].map((h) => m.hours.find((x) => x.hour === h)).filter((x) => x !== undefined);
+  const weather = `<section class="hero sky" data-sky="${m.sky}">
+  <div class="hero-top">
+    <div><p class="place">${esc(m.place)}</p><div class="temp">${m.nowTemp !== undefined ? t(m.nowTemp) : esc(m.high)}°</div>
+    <p class="cond">${esc(m.conditions[0]?.toUpperCase() + m.conditions.slice(1))}</p><p class="hl">H ${esc(m.high)}°  L ${esc(m.low)}°</p></div>
+    ${icon(m.sky, 64)}
+  </div>
+  <ol class="steps">${steps.map((s) => `<li${s.hour === m.nowHour ? ' class="is-now"' : ""}><span>${m.hh(s.hour)}</span>${icon(skyOfSymbol(s.symbol), 22)}<b>${t(s.temp)}°</b></li>`).join("")}</ol>
+  <p class="detail">${esc(m.detail[0]?.toUpperCase() + m.detail.slice(1))}</p>
+</section>`;
+  const lo = m.cheapest?.p ?? 0, hi = m.dearest?.p ?? 1;
+  const at = (p: number) => Math.min(100, Math.max(0, ((p - lo) / (hi - lo)) * 100));
+  const power = `<section class="tile">
+  <p class="tile-h">Electricity</p>
+  <div class="tile-big">${esc(m.avg)}<small> c/kWh</small></div>
+  <p class="tile-sub">Average today · ${m.level.toLowerCase()}</p>
+  <div class="track"><i class="mark avg" style="left:${at(m.avgN)}%"></i>${m.nowPrice !== null ? `<i class="mark nowp" style="left:${at(m.nowPrice)}%"></i>` : ""}</div>
+  <div class="track-ends"><span>${lo.toFixed(1)}</span><span>${hi.toFixed(1)}</span></div>
+  <dl class="facts"><div><dt>Cheapest</dt><dd>${m.cheapest ? `${m.hh(m.cheapest.h)}–${m.hh(m.cheapest.h + 1)}` : "—"}</dd></div><div><dt>Dearest</dt><dd>${esc(m.dearSpan)}</dd></div>${m.nowPrice !== null ? `<div><dt>Now</dt><dd>${m.nowPrice.toFixed(1)} c</dd></div>` : ""}</dl>
+</section>`;
+  const [fx, ...rest] = [...m.markets].reverse();
+  const indices = rest.reverse();
+  const markets = `<section class="tile">
+  <p class="tile-h">Markets <span>${esc(m.closeOn)}</span></p>
+  <div class="grid4">${indices.map((x) => `<div><span class="n">${esc(x.name)}</span><b class="${x.up ? "up" : "down"}">${x.up ? "▲" : "▼"} ${esc(x.change.replace(/^[+−]/, ""))}</b></div>`).join("")}</div>
+  ${fx ? `<p class="fx">${esc(fx.name)} <b>${esc(fx.value)}</b> <span class="${fx.up ? "up" : "down"}">${esc(fx.change)}</span></p>` : ""}
+</section>`;
+  return {
+    css: `
+.hero { margin: 1.3rem 0 0.6rem; padding: 1.1rem 1.2rem 0.9rem; border-radius: 24px; }
+.hero-top { display: flex; justify-content: space-between; align-items: flex-start; }
+.hero .place { margin: 0; font-size: 0.9rem; font-weight: 600; }
+.hero .temp { font-size: 4.2rem; font-weight: 300; line-height: 1; letter-spacing: -0.05em; margin: 0.1rem 0 0.2rem; }
+.hero .cond, .hero .hl { margin: 0; font-size: 0.92rem; font-weight: 500; }
+.hero .hl { opacity: 0.85; white-space: pre; }
+.hero .icon { margin-top: 0.3rem; opacity: 0.95; }
+.steps { display: grid; grid-template-columns: repeat(6, 1fr); margin: 1rem 0 0; padding: 0.75rem 0 0; list-style: none; border-top: 1px solid rgba(255,255,255,.28); }
+.steps li { display: flex; flex-direction: column; align-items: center; gap: 0.3rem; font-size: 0.78rem; }
+.steps li span { opacity: 0.8; } .steps li b { font-size: 0.95rem; font-weight: 600; }
+.steps li.is-now span { opacity: 1; font-weight: 700; }
+.hero .detail { margin: 0.7rem 0 0; font-size: 0.78rem; opacity: 0.85; }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; margin-bottom: 0.4rem; }
+.tile { min-width: 0; padding: 0.9rem 0.95rem; border-radius: 20px; background: var(--wcard); border: 1px solid var(--line); }
+.tile-h { display: flex; justify-content: space-between; margin: 0; font-size: 0.78rem; font-weight: 600; color: var(--muted); }
+.tile-h span { font-weight: 500; }
+.tile-big { margin: 0.4rem 0 0; font-size: 1.9rem; font-weight: 600; letter-spacing: -0.04em; line-height: 1; font-variant-numeric: tabular-nums; }
+.tile-big small { font-size: 0.75rem; letter-spacing: 0; color: var(--muted); font-weight: 600; }
+.tile-sub { margin: 0.25rem 0 0; font-size: 0.75rem; color: var(--muted); }
+.track { position: relative; height: 6px; margin: 0.9rem 0 0; border-radius: 3px; background: linear-gradient(90deg, var(--cheap), #e0b43a, var(--dear)); }
+.mark { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; transform: translate(-50%, -50%); background: var(--wcard); border: 2.5px solid var(--ink); }
+.mark.nowp { width: 8px; height: 8px; border-width: 0; background: var(--ink); }
+.track-ends { display: flex; justify-content: space-between; margin-top: 0.3rem; font-size: 0.68rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.facts { display: flex; flex-wrap: wrap; gap: 0.3rem 0.9rem; margin: 0.55rem 0 0; }
+.facts dt { font-size: 0.66rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; font-weight: 600; }
+.facts dd { margin: 0; font-size: 0.85rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.grid4 { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem 0.5rem; margin-top: 0.6rem; }
+.grid4 div { display: flex; flex-direction: column; min-width: 0; }
+.grid4 .n { font-size: 0.72rem; color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.grid4 b { font-size: 1rem; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.fx { margin: 0.7rem 0 0; padding-top: 0.55rem; border-top: 1px solid var(--line); font-size: 0.78rem; color: var(--muted); }
+.fx b { color: var(--ink); font-variant-numeric: tabular-nums; }
+`,
+    html: `${weather}<div class="tiles">${power}${markets}</div>`,
+  };
+}
+
+// ─── c Your day: one widget, temperature and price on one time axis, markets as a ticker under it ───
+
+function yourDay(m: M) {
+  const tp = tempPath(m.hours.map((h) => ({ ...h, hour: h.hour + 0.5 })), 0, 24, 46, 6);
+  const nowX = m.nowHour === null ? null : ((m.nowHour + new Date().getMinutes() / 60) / 24) * 100;
+  const hiHour = m.hours.length ? m.hours.reduce((a, b) => (b.temp > a.temp ? b : a)) : null;
+  const loHour = m.hours.length ? m.hours.reduce((a, b) => (b.temp < a.temp ? b : a)) : null;
+  const label = (h: { hour: number; temp: number } | null, cls: string) =>
+    h ? `<span class="tlabel ${cls}" style="left:${(((h.hour + 0.5) / 24) * 100).toFixed(1)}%;top:${((tp.y(h.temp) / 46) * 100).toFixed(1)}%">${t(h.temp)}°</span>` : "";
+  const nowLine = nowX === null ? "" : `<div class="nowline" style="left:${nowX.toFixed(2)}%"><span>Now</span></div>`;
+  return {
+    css: `
+.day { margin: 1.3rem 0 0.5rem; padding: 1rem 1.05rem 0.4rem; border-radius: 22px; background: var(--wcard); border: 1px solid var(--line);
+  box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 6px 18px rgba(0,0,0,.05); }
+.day-top { display: grid; grid-template-columns: 1fr 1fr; gap: 0.8rem; }
+.day-top > div { display: flex; gap: 0.6rem; align-items: center; min-width: 0; }
+.day-top .ic { flex: none; display: grid; place-items: center; width: 2.4rem; height: 2.4rem; border-radius: 12px; }
+.day-top .ic.w { color: #fff; } .day-top .ic.p { background: color-mix(in srgb, var(--dear) 14%, transparent); color: var(--dear); }
+.day-top b { display: block; font-size: 1.2rem; font-weight: 650; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; line-height: 1.15; }
+.day-top small { display: block; font-size: 0.74rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.plot { position: relative; margin: 1rem 0 0; }
+.lane { position: relative; }
+.lane-name { position: absolute; left: 0; top: -0.1rem; font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; color: var(--muted); }
+.lane + .lane { margin-top: 0.5rem; }
+.lane.temp { padding-top: 0.9rem; } .lane.price { padding-top: 0.9rem; }
+.tlabel { position: absolute; transform: translate(-50%, -135%); font-size: 0.72rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tlabel.lo { transform: translate(-50%, 35%); }
+.lane.temp .box { position: relative; }
+.nowline { position: absolute; top: 0.6rem; bottom: 1.2rem; width: 0; border-left: 1.5px solid var(--ink); opacity: 0.55; }
+.nowline span { position: absolute; top: -0.85rem; left: 0; transform: translateX(-50%); font-size: 0.62rem; font-weight: 700; }
+.ticker { display: flex; gap: 1.1rem; margin: 0.55rem -1.05rem 0; padding: 0.7rem 1.05rem; border-top: 1px solid var(--line); overflow-x: auto; scrollbar-width: none; }
+.ticker::-webkit-scrollbar { display: none; }
+.ticker span { flex: none; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }
+.ticker b { margin-left: 0.3rem; font-variant-numeric: tabular-nums; }
+.ticker .when { color: var(--muted); font-weight: 500; }
+`,
+    html: `<section class="day">
+  <div class="day-top">
+    <div><span class="ic w sky" data-sky="${m.sky}">${icon(m.sky, 22)}</span><span><b>${esc(m.low)}…${esc(m.high)} °C</b><small>${esc(m.place)} · ${esc(m.conditions)}</small></span></div>
+    <div><span class="ic p"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><path d="M13 3L5 14h6l-1 7 8-11h-6z"/></svg></span><span><b>${esc(m.avg)} c</b><small>per kWh on average · ${m.level.toLowerCase()}</small></span></div>
+  </div>
+  <div class="plot">
+    <div class="lane temp"><span class="lane-name">Temperature</span><div class="box">${svg(46, `<path d="${tp.area}" fill="color-mix(in srgb, var(--accent) 12%, transparent)"/><path d="${tp.line}" fill="none" stroke="var(--accent)" stroke-width="2.2"/>`, "4.2rem")}${label(hiHour, "hi")}${label(loHour, "lo")}</div></div>
+    <div class="lane price"><span class="lane-name">Electricity, c/kWh</span>${svg(30, priceBars(m.prices, 30, null), "2.8rem")}</div>
+    ${axis([["00", 0], ["06", 25], ["12", 50], ["18", 75], ["24", 100]])}
+    ${nowLine}
+  </div>
+  <div class="ticker"><span class="when">Close ${esc(m.closeOn)}</span>${m.markets.map((x) => `<span>${esc(x.name)}<b class="${x.up ? "up" : "down"}">${esc(x.change)}</b></span>`).join("")}</div>
+</section>`,
+  };
+}
+
+// ─── The switcher ───
+
+export const VARIANTS = [
+  { key: "a", name: "Cards", build: cards },
+  { key: "b", name: "Hero", build: hero },
+  { key: "c", name: "Your day", build: yourDay },
+  { key: "now", name: "Current", build: null },
+];
+
+const SWITCHER = (current: string) => `
+<div id="proto-switcher" style="position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:9999;display:flex;align-items:center;gap:4px;
+  padding:4px;border-radius:999px;background:#111;color:#fff;font:600 13px/1 system-ui,sans-serif;box-shadow:0 6px 24px rgba(0,0,0,.35);outline:2px solid #ff3d7f;">
+  <button data-step="-1" aria-label="Previous variant" style="all:unset;cursor:pointer;padding:9px 13px;border-radius:999px">←</button>
+  <span style="padding:0 6px;white-space:nowrap">PROTOTYPE · ${VARIANTS.filter((v) => v.key === current).map((v) => (v.key === "now" ? v.name : `${v.key.toUpperCase()} · ${v.name}`)).join("")}</span>
+  <button data-step="1" aria-label="Next variant" style="all:unset;cursor:pointer;padding:9px 13px;border-radius:999px">→</button>
+</div>
+<script>
+(() => {
+  const keys = ${JSON.stringify(VARIANTS.map((v) => v.key))}, current = ${JSON.stringify(current)};
+  const go = (step) => {
+    const url = new URL(location.href);
+    url.searchParams.set("variant", keys[(keys.indexOf(current) + step + keys.length) % keys.length]);
+    location.replace(url);
+  };
+  for (const b of document.querySelectorAll("#proto-switcher button")) b.addEventListener("click", () => go(Number(b.dataset.step)));
+  addEventListener("keydown", (e) => {
+    if (e.target.closest("input, textarea, [contenteditable]")) return;
+    if (e.key === "ArrowLeft") go(-1);
+    if (e.key === "ArrowRight") go(1);
+  });
+})();
+</script>`;
+
+/** The live page with its row of figures swapped for the variant's widgets and the news set in serif, plus the switcher bar. */
+export function renderVariant(key: string, paper: Paper, owner: OwnerView, live: Live) {
+  const variant = VARIANTS.find((v) => v.key === key) ?? VARIANTS[0]!;
+  let html = renderPaper(paper, null, owner);
+  if (variant.build) {
+    const { css, html: widgets } = variant.build(model(paper, live));
+    html = html.replace(/<dl class="figures">[\s\S]*?<\/dl>/, widgets).replace("</style>", `${SERIF}${css}</style>`);
+  }
+  return html.replace("</body>", `${SWITCHER(variant.key)}</body>`);
+}

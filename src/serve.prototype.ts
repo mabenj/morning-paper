@@ -1,11 +1,11 @@
-// PROTOTYPE, throwaway: serves the paper designs in paper.prototype.ts over a scratch copy of the database.
+// PROTOTYPE, throwaway: serves the paper designs in widgets.prototype.ts over a scratch copy of the database.
 // `bun run prototype`, then open http://localhost:3099/?variant=a. Add &reader=1 to see it as a non-owner.
 // Every other route and every post goes to the real app, on the scratch database, as the owner.
 import { Database } from "bun:sqlite";
 import { createApp, type Engine } from "./app";
 import type { StartLogin } from "./login";
 import { createStore } from "./store";
-import { renderVariant } from "./paper.prototype";
+import { readLive, renderVariant, type Live } from "./widgets.prototype";
 
 const OWNER = "prototype-owner";
 const db = new Database("data/PROTOTYPE-wipe-me.sqlite");
@@ -17,10 +17,12 @@ const app = createApp({
   login: (() => { throw new Error("prototype"); }) as unknown as StartLogin,
 });
 
+const live = new Map<string, Promise<Live>>();
+
 const server = Bun.serve({
   port: 3099,
   hostname: "127.0.0.1", // local only: it acts as the owner without a Sign-in
-  fetch(request) {
+  async fetch(request) {
     const url = new URL(request.url);
     const asReader = url.searchParams.has("reader");
     const headers = new Headers(request.headers);
@@ -29,7 +31,8 @@ const server = Bun.serve({
     const paper = request.method === "GET" && date ? store.paperOn(date) : null;
     if (!paper) return app.fetch(new Request(request, { headers }));
     const owner = asReader ? null : { votes: store.votes(paper.id), notes: store.notesOn(paper.id), thisWeek: null };
-    const html = renderVariant(url.searchParams.get("variant") ?? "b2", paper, owner);
+    if (!live.has(paper.date)) live.set(paper.date, readLive(paper.date));
+    const html = renderVariant(url.searchParams.get("variant") ?? "a", paper, owner, await live.get(paper.date)!);
     return new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } });
   },
 });
