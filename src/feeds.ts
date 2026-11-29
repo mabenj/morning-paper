@@ -4,8 +4,10 @@
 import type { Feeds, Place } from "./app";
 import { dateWithoutYear, shortDate } from "./dates";
 
-/** One Feed line, and the credit its source asks for. */
-export type FeedLine = { text: string; credits: string[] };
+/** A Feed line in short, for the paper's row of figures: a label, the figure, a line or two under it, and which way it went. */
+export type Brief = { label: string; figure: string; under: string[]; trend?: "up" | "down" };
+/** One Feed line, its short form, and the credit its source asks for. Papers made before short forms have none. */
+export type FeedLine = { text: string; credits: string[]; brief?: Brief };
 /** The Feed lines; null is a Feed that failed. */
 export type FeedLines = { weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null };
 
@@ -135,14 +137,18 @@ async function metNoWeather(feeds: Feeds, { lat, lon }: Place, day: Date): Promi
   return summarise(hours.filter((h) => inDay(day)(h.time)), (s) => /rain|sleet|snow|showers|thunder/.test(s));
 }
 
-function weatherLine(place: string, w: Weather) {
+function weatherLine(place: string, w: Weather): Omit<FeedLine, "credits"> {
   const precip = Math.round(w.precipMm * 10) / 10;
-  return [
-    `${place ? `${place} today` : "Today"}: ${round(w.low)}…${round(w.high)} °C`,
+  const temperature = `${round(w.low)}…${round(w.high)} °C`;
+  const rest = [
     w.conditions,
     precip ? `${precip} mm of precipitation` : "dry",
     `wind up to ${round(w.windMs)} m/s` + (w.gustMs === null ? "" : `, gusts ${round(w.gustMs)} m/s`),
-  ].join(", ") + ".";
+  ].join(", ");
+  return {
+    text: `${place ? `${place} today` : "Today"}: ${temperature}, ${rest}.`,
+    brief: { label: place || "Weather", figure: temperature, under: [rest] },
+  };
 }
 
 // ---- Spot price ---------------------------------------------------------------------------
@@ -165,7 +171,7 @@ async function spotHinta(feeds: Feeds): Promise<Slot[]> {
   return rows.map((r) => ({ start: new Date(r.DateTime), cents: r.PriceWithTax * 100 }));
 }
 
-function spotLine(slots: Slot[]) {
+function spotLine(slots: Slot[]): Omit<FeedLine, "credits"> {
   const prices = slots.map((s) => s.cents).filter((n) => typeof n === "number" && Number.isFinite(n));
   if (!prices.length || prices.length !== slots.length) throw new Error("no prices for today");
   const byHour = new Map<number, number[]>();
@@ -188,7 +194,11 @@ function spotLine(slots: Slot[]) {
   const named = spans.map(([from, to]) => `${hh(from)}–${hh(to)}`);
   const list = named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : named[0];
   const c = (n: number) => n.toFixed(2);
-  return `Spot price today: ${c(Math.min(...prices))}–${c(Math.max(...prices))} c/kWh incl. VAT, average ${c(mean(prices))}, dearest ${list}.`;
+  const range = `${c(Math.min(...prices))}–${c(Math.max(...prices))}`;
+  return {
+    text: `Spot price today: ${range} c/kWh incl. VAT, average ${c(mean(prices))}, dearest ${list}.`,
+    brief: { label: "Electricity", figure: c(mean(prices)), under: ["c/kWh average, incl. VAT", `${range}, dearest ${list}`] },
+  };
 }
 
 // ---- Markets ------------------------------------------------------------------------------
@@ -284,14 +294,30 @@ async function ecbEurUsd(feeds: Feeds): Promise<Figure> {
   return { name: "EUR/USD", value: last[value]!, change: percent(Number(last[value]), Number(before[value])), date: last[day]!, note: "ECB" };
 }
 
-function marketsLine(indices: Figure[] | null, eurusd: Figure | null) {
+/** The short names the figures row uses, where the full one is too long for it. */
+const SHORT_NAMES: Record<string, string> = { "OMX Helsinki 25": "OMXH25" };
+
+function marketsLine(indices: Figure[] | null, eurusd: Figure | null): Omit<FeedLine, "credits"> {
   const figures = [...(indices ?? []), ...(eurusd ? [eurusd] : [])];
   const newest = figures.map((f) => f.date).sort().at(-1)!;
   const shown = figures.map(
     (f) => `${f.name} ${f.value} ${f.change}` + [f.note, f.date === newest ? "" : shortDate(f.date)].filter(Boolean).map((n) => ` (${n})`).join(""),
   );
   const missing = [indices ? "" : "no index figures this morning", eurusd ? "" : "no EUR/USD rate this morning"].filter(Boolean);
-  return `Markets at the close on ${dateWithoutYear(newest)}: ${shown.join(" · ")}${missing.length ? `; ${missing.join(", ")}` : ""}`;
+  // The short form leads with the first figure, Helsinki's index when there is one; the rest go under it.
+  const name = (f: Figure) => SHORT_NAMES[f.name] ?? f.name;
+  const dated = (f: Figure) => (f.date === newest ? "" : ` (${shortDate(f.date)})`);
+  const [lead, ...rest] = figures;
+  const capital = (text: string) => text[0]!.toUpperCase() + text.slice(1);
+  return {
+    text: `Markets at the close on ${dateWithoutYear(newest)}: ${shown.join(" · ")}${missing.length ? `; ${missing.join(", ")}` : ""}`,
+    brief: {
+      label: `${name(lead!)}${dated(lead!)}`,
+      figure: lead!.change,
+      under: [...rest.map((f) => `${name(f)} ${f.change}${dated(f)}`), ...missing.map(capital)],
+      trend: lead!.change.startsWith("-") ? "down" : "up",
+    },
+  };
 }
 
 // ---- All feeds ----------------------------------------------------------------------------
@@ -313,7 +339,7 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
       ],
       problems, "Weather",
     );
-    return got && { text: weatherLine(place.name, got.value), credits: [got.credit] };
+    return got && { ...weatherLine(place.name, got.value), credits: [got.credit] };
   };
 
   const spot = async (): Promise<FeedLine | null> => {
@@ -324,7 +350,7 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
       ],
       problems, "Spot price",
     );
-    return got && { text: got.value, credits: [got.credit] };
+    return got && { ...got.value, credits: [got.credit] };
   };
 
   const markets = async (): Promise<FeedLine | null> => {
@@ -346,7 +372,7 @@ export async function readFeeds(feeds: Feeds, now: Date): Promise<{ lines: FeedL
     ]);
     if (!indices && !eurusd) return null;
     return {
-      text: marketsLine(indices?.value ?? null, eurusd?.value ?? null),
+      ...marketsLine(indices?.value ?? null, eurusd?.value ?? null),
       credits: [indices?.credit, eurusd?.credit].filter((c): c is string => !!c),
     };
   };

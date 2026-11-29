@@ -2,7 +2,7 @@
 
 A short daily news paper of about ten items that Claude picks from the web, served as a small Bun app.
 
-Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with three Feed lines (the day's weather, the electricity spot price and a Markets strip), then 2–3 Must-know stories, then the rest grouped by Topic. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
+Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with three Feed lines, shown in short as a row of figures (the day's weather, the electricity spot price and a Markets strip), then 2–3 Must-know stories, then the rest grouped by Topic. Each item shows its headline and why it matters; its summary opens on a tap. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
 
 TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No dependencies and no build step.
 
@@ -86,7 +86,7 @@ Two things tell the owner to come back:
 
 ### Feed lines
 
-The three lines above the Must-know items come from free, keyless data sources, fetched while Claude makes the paper. Their figures go from the source's answer to the page with only rounding for display, and never pass through Claude. Each feed tries its primary source, then its backup. A feed whose sources both fail leaves its line out and says so in one short line ("Spot price: no prices this morning."). The paper is still made, and the job's output says which source failed and why.
+The three lines above the Must-know items come from free, keyless data sources, fetched while Claude makes the paper. Their figures go from the source's answer to the page with only rounding for display, and never pass through Claude. Each feed tries its primary source, then its backup. A feed whose sources both fail leaves its figure out and says so in its place ("No prices this morning."). The paper is still made, and the job's output says which source failed and why.
 
 | Line | Primary | Backup |
 |---|---|---|
