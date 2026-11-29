@@ -477,7 +477,7 @@ const mHead = (m: M) => `<p class="tile-h">Markets <span>At the close, ${esc(m.c
 const signed = (x: M["markets"][number]) => `<b class="${x.up ? "up" : "down"}">${esc(x.change)}</b>`;
 const MKT_CSS = `
 .mlist { margin: 0.45rem 0 0; padding: 0; list-style: none; }
-.mlist li { display: grid; grid-template-columns: 1fr auto 4.4rem; align-items: baseline; gap: 0.8rem; padding: 0.42rem 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
+.mlist li { display: grid; grid-template-columns: 1fr 4.4rem; align-items: baseline; gap: 0.8rem; padding: 0.42rem 0; border-top: 1px solid var(--line); font-variant-numeric: tabular-nums; }
 .mlist li:first-child { border-top: 0; }
 .mlist .n { font-size: 0.88rem; font-weight: 600; } .mlist .n small { margin-left: 0.3rem; font-weight: 500; color: var(--muted); font-size: 0.72rem; }
 .mlist .v { font-size: 0.85rem; color: var(--muted); text-align: right; }
@@ -498,7 +498,7 @@ const MKT_CSS = `
 
 /** List: each figure on its own row, full name, close and signed change. */
 const marketList = (m: M) => `<section class="tile">${mHead(m)}
-<ul class="mlist">${m.markets.map((x) => `<li><span class="n">${esc(x.full)}${x.note ? `<small>${esc(x.note)}</small>` : ""}</span><span class="v">${esc(x.value)}</span>${signed(x)}</li>`).join("")}</ul></section>`;
+<ul class="mlist">${m.markets.map((x) => `<li><span class="n">${esc(x.full)}${x.note ? `<small>${esc(x.note)}</small>` : ""}</span>${signed(x)}</li>`).join("")}</ul></section>`;
 
 /** Bars: each change as a bar either side of zero, so up and down read at a glance. */
 function marketBars(m: M) {
