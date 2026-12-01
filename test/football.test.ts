@@ -101,15 +101,15 @@ test("with no games picked the widget is absent, with nothing in its place", asy
   expect(html).not.toContain('aria-label="Football"');
 });
 
-test("when ESPN fails, the widget is left out with a note, Claude is told there are no fixtures, and the paper is still made", async () => {
+test("when no fixture source can be read, the widget is left out with a note, Claude is told there are no fixtures, and the paper is still made", async () => {
   const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "401932935", reason: "Cup tie" }] })));
-  const { app, output } = build({ engine, feeds: recordedFeeds({ down: [ESPN] }).feeds, now: CUP_DAY });
+  const { app, output } = build({ engine, feeds: recordedFeeds({ down: [ESPN, FOTMOB] }).feeds, now: CUP_DAY });
 
   expect(await app.job("make-paper")).toBe(0);
   const text = plain((await page(app)).html);
   expect(text).toContain("Football today No fixtures this morning. Must-know");
   expect(text).not.toContain("Bayern");
-  expect(output()).toContain("Football failed (ESPN: HTTP 503)");
+  expect(output()).toContain("Football failed (ESPN: HTTP 503; FotMob: HTTP 503)");
   expect(requests[0]!.prompt).toContain("The fixtures couldn't be read this morning");
 });
 
@@ -354,6 +354,19 @@ test("when FotMob fails, ESPN's games are still there to pick and show, and the 
   expect(requests[0]!.prompt).toContain("[401932935] 21:45 Bayern Munich v Hertha Berlin");
   expect(plain((await page(app)).html)).toContain("Football today 21:45 Bayern Munich – Hertha Berlin German Cup Holders at home");
   expect(output()).toContain("Football: Veikkausliiga failed (FotMob: HTTP 503)");
+});
+
+test("when every ESPN scoreboard fails, Veikkausliiga's games are still there to pick and show, and the job says ESPN failed", async () => {
+  const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "fotmob-6145893", reason: "Title decider" }] })));
+  const { app, output } = build({ engine, feeds: recordedFeeds({ down: [ESPN] }).feeds, now: LEAGUE_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(requests[0]!.prompt).toContain("[fotmob-6145893] 15:00 HJK v AC Oulu (Veikkausliiga)");
+  const text = plain((await page(app)).html);
+  expect(text).toContain("Football today 15:00 HJK – AC Oulu Veikkausliiga Title decider");
+  expect(text).not.toContain("No fixtures this morning");
+  expect(output()).toContain("Football: ESPN failed (HTTP 503)");
+  expect(output()).not.toContain("Football failed");
 });
 
 test("when FotMob fails the morning after a Veikkausliiga pick, its score is left out with a note", async () => {

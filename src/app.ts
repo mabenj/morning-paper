@@ -159,7 +159,7 @@ export function createApp(deps: AppDeps) {
     const before = store.paperOn(dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)));
     const footballProblems: string[] = [];
     const football = await readFixtures(deps.feeds, now, footballProblems, { results: before !== null }).catch((error: Error) => {
-      footballProblems.push(`Football failed (ESPN: ${error.message})`);
+      footballProblems.push(`Football failed (${error.message})`);
       return null;
     });
     // Claude picks Deals from the deals Feed's threads, so they're read before the Run too.

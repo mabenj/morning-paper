@@ -64,7 +64,10 @@ const compact = (day: Date) => dayOf(day).replaceAll("-", "");
 
 const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-/** The games on each league's ESPN scoreboard for `days`. `unread` are the leagues of which a day before `today` failed. */
+/**
+ * The games on each league's ESPN scoreboard for `days`. `unread` are the leagues of which a day before `today` failed;
+ * `error` says why when every scoreboard failed.
+ */
 async function espnGames(feeds: Feeds, days: string[], today: string, problems: string[]) {
   const requests = LEAGUES.flatMap((league) => days.map((day) => ({ league, day })));
   const answers = await Promise.all(
@@ -79,8 +82,8 @@ async function espnGames(feeds: Feeds, days: string[], today: string, problems: 
     }),
   );
   const failed = answers.flatMap((a) => ("error" in a ? [`${a.league} ${a.day}: ${a.error}`] : []));
-  if (failed.length === answers.length) throw new Error(failed[0]!.replace(/^\S+ \S+: /, ""));
-  if (failed.length) problems.push(`Football: some scoreboards failed (${failed.join("; ")})`);
+  const error = failed.length === answers.length ? failed[0]!.replace(/^\S+ \S+: /, "") : null;
+  if (failed.length && !error) problems.push(`Football: some scoreboards failed (${failed.join("; ")})`);
 
   const games = answers.flatMap((answer) => {
     if (!("board" in answer)) return [];
@@ -107,7 +110,7 @@ async function espnGames(feeds: Feeds, days: string[], today: string, problems: 
       }];
     });
   });
-  return { games, unread: new Set(answers.flatMap((a) => ("error" in a && a.day !== today ? [a.league] : []))) };
+  return { games, error, unread: new Set(answers.flatMap((a) => ("error" in a && a.day !== today ? [a.league] : []))) };
 }
 
 /** Veikkausliiga's games of the season, from FotMob. */
@@ -132,24 +135,29 @@ async function fotmobGames(feeds: Feeds): Promise<Game[]> {
 
 /**
  * The day's Fixtures, the Finland men's games, and with `results` the games that ended yesterday. `unread` are the
- * leagues whose games of yesterday couldn't all be read. Throws when no ESPN scoreboard could be read; a failed
- * Veikkausliiga leaves the other leagues' games.
+ * leagues whose games of yesterday couldn't all be read. Throws when neither ESPN's scoreboards nor FotMob could be
+ * read; either one failing leaves the other's games.
  */
 export async function readFixtures(feeds: Feeds, now: Date, problems: string[], { results: withResults = false } = {}) {
   const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
   const [today, yesterday] = [dayOf(now), dayOf(day(-1))];
   // ESPN's days are US Eastern days, so the early hours of a Finnish day are on the scoreboard of the day before.
   const days = [...(withResults ? [day(-2)] : []), day(-1), now].map(compact);
-  const [espn, veikkausliiga] = await Promise.all([
+  const [espn, fotmob] = await Promise.all([
     espnGames(feeds, days, compact(now), problems),
-    fotmobGames(feeds).catch((error) => (problems.push(`Football: Veikkausliiga failed (FotMob: ${why(error)})`), null)),
+    fotmobGames(feeds).then((games) => ({ games, error: null }), (error) => ({ games: [], error: why(error) })),
   ]);
-  if (!veikkausliiga) espn.unread.add(VEIKKAUSLIIGA);
+  if (espn.error && fotmob.error) throw new Error(`ESPN: ${espn.error}; FotMob: ${fotmob.error}`);
+  if (espn.error) problems.push(`Football: ESPN failed (${espn.error})`);
+  if (fotmob.error) {
+    problems.push(`Football: Veikkausliiga failed (FotMob: ${fotmob.error})`);
+    espn.unread.add(VEIKKAUSLIIGA);
+  }
 
   const fixtures = new Map<string, Fixture>();
   const ended = new Map<string, Score>();
   const finland = new Set<string>();
-  for (const { fixture, off, finland: finlandPlays, ended: score } of [...espn.games, ...(veikkausliiga ?? [])]) {
+  for (const { fixture, off, finland: finlandPlays, ended: score } of [...espn.games, ...fotmob.games]) {
     const kickoff = new Date(fixture.kickoff);
     if (fixtures.has(fixture.id) || ended.has(fixture.id) || Number.isNaN(kickoff.getTime())) continue;
     const game = { ...fixture, kickoff: kickoff.toISOString() };
