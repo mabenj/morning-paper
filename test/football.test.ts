@@ -109,13 +109,13 @@ test("with no games picked the widget is absent, with nothing in its place", asy
 
 test("when no fixture source can be read, the widget is left out with a note, Claude is told there are no fixtures, and the paper is still made", async () => {
   const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "401932935", reason: "Cup tie" }] })));
-  const { app, output } = build({ engine, feeds: recordedFeeds({ down: [ESPN, FOTMOB] }).feeds, now: CUP_DAY });
+  const { app, output } = build({ engine, feeds: recordedFeeds({ down: [ESPN, VEIKKAUSLIIGA] }).feeds, now: CUP_DAY });
 
   expect(await app.job("make-paper")).toBe(0);
   const text = plain((await page(app)).html);
   expect(text).toContain("Football today No fixtures this morning. Must-know");
   expect(text).not.toContain("Bayern");
-  expect(output()).toContain("Football failed (ESPN: HTTP 503; FotMob: HTTP 503)");
+  expect(output()).toContain("Football failed (ESPN: HTTP 503; veikkausliiga.com: HTTP 503)");
   expect(requests[0]!.prompt).toContain("The fixtures couldn't be read this morning");
 });
 
@@ -323,51 +323,55 @@ test("a game decided in extra time says so after its score", async () => {
   expect(text).toContain("Yesterday Arsenal 2–2 Manchester City (a.e.t.) English Premier League");
 });
 
-// Veikkausliiga, which ESPN doesn't have, comes from FotMob: the whole season in one answer.
+// Veikkausliiga, which ESPN doesn't have, comes from veikkausliiga.com's match list: the whole season on one page.
 
-const FOTMOB = "www.fotmob.com";
+const VEIKKAUSLIIGA = "www.veikkausliiga.com";
 /** 06:40 in Helsinki on Sunday 8.11.2026, the day of the recorded Veikkausliiga round. */
 const LEAGUE_DAY = morningOf("2026-11-08");
 
-test("Veikkausliiga's games are among the fixtures Claude picks from, with ids of their own", async () => {
+test("Veikkausliiga's games are among the fixtures Claude picks from, with ids of their own, read from the season's match list", async () => {
+  const { feeds, requested } = recordedFeeds();
   const { engine, requests } = fakeEngine();
-  await build({ engine, now: LEAGUE_DAY }).app.job("make-paper");
+  await build({ engine, feeds, now: LEAGUE_DAY }).app.job("make-paper");
 
-  expect(requests[0]!.prompt).toContain("[fotmob-6145893] 15:00 HJK v AC Oulu (Veikkausliiga)");
+  expect(requests[0]!.prompt).toContain("[veikkausliiga-4353558] 15:00 HJK v AC Oulu (Veikkausliiga)");
+  expect(requests[0]!.prompt).toContain("[veikkausliiga-4353569] 15:00 KuPS v FC Inter (Veikkausliiga)");
+  expect(requests[0]!.prompt).not.toContain("FC Inter v VPS");
+  expect(requested).toContain("https://www.veikkausliiga.com/tilastot/2026/veikkausliiga/ottelut/?group=0");
 });
 
-test("a picked Veikkausliiga game shows with FotMob credited, and its final score the next morning", async () => {
+test("a picked Veikkausliiga game shows with veikkausliiga.com credited, and its final score the next morning", async () => {
   const feeds = espnByDay({});
-  const picked = await papersOn([{ day: "2026-11-08", picks: [{ id: "fotmob-6145893", reason: "Title decider" }], feeds }]);
+  const picked = await papersOn([{ day: "2026-11-08", picks: [{ id: "veikkausliiga-4353558", reason: "Title decider" }], feeds }]);
   expect(picked.text).toContain("Football today 15:00 HJK – AC Oulu Veikkausliiga Title decider");
-  expect(picked.text).toContain("Veikkausliiga from FotMob");
+  expect(picked.text).toContain("Veikkausliiga from veikkausliiga.com");
 
   const { text } = await papersOn([
-    { day: "2026-11-08", picks: [{ id: "fotmob-6145893", reason: "Title decider" }], feeds },
+    { day: "2026-11-08", picks: [{ id: "veikkausliiga-4353558", reason: "Title decider" }], feeds },
     { day: "2026-11-09", feeds },
   ]);
   expect(text).toContain("Yesterday HJK 3–3 AC Oulu Veikkausliiga");
   expect(text).not.toContain("KuPS");
-  expect(text).toContain("Veikkausliiga from FotMob");
+  expect(text).toContain("Veikkausliiga from veikkausliiga.com");
   expect(text).not.toContain("football fixtures from ESPN");
 });
 
-test("when FotMob fails, ESPN's games are still there to pick and show, and the job says Veikkausliiga failed", async () => {
+test("when veikkausliiga.com fails, ESPN's games are still there to pick and show, and the job says Veikkausliiga failed", async () => {
   const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "401932935", reason: "Holders at home" }] })));
-  const { app, output } = build({ engine, feeds: recordedFeeds({ answers: { [ESPN]: scoreboard("scheduled") }, down: [FOTMOB] }).feeds, now: CUP_DAY });
+  const { app, output } = build({ engine, feeds: recordedFeeds({ answers: { [ESPN]: scoreboard("scheduled") }, down: [VEIKKAUSLIIGA] }).feeds, now: CUP_DAY });
   expect(await app.job("make-paper")).toBe(0);
 
   expect(requests[0]!.prompt).toContain("[401932935] 21:45 Bayern Munich v Hertha Berlin");
   expect(plain((await page(app)).html)).toContain("Football today 21:45 Bayern Munich – Hertha Berlin German Cup Holders at home");
-  expect(output()).toContain("Football: Veikkausliiga failed (FotMob: HTTP 503)");
+  expect(output()).toContain("Football: Veikkausliiga failed (veikkausliiga.com: HTTP 503)");
 });
 
 test("when every ESPN scoreboard fails, Veikkausliiga's games are still there to pick and show, and the job says ESPN failed", async () => {
-  const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "fotmob-6145893", reason: "Title decider" }] })));
+  const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "veikkausliiga-4353558", reason: "Title decider" }] })));
   const { app, output } = build({ engine, feeds: recordedFeeds({ down: [ESPN] }).feeds, now: LEAGUE_DAY });
   expect(await app.job("make-paper")).toBe(0);
 
-  expect(requests[0]!.prompt).toContain("[fotmob-6145893] 15:00 HJK v AC Oulu (Veikkausliiga)");
+  expect(requests[0]!.prompt).toContain("[veikkausliiga-4353558] 15:00 HJK v AC Oulu (Veikkausliiga)");
   const text = plain((await page(app)).html);
   expect(text).toContain("Football today 15:00 HJK – AC Oulu Veikkausliiga Title decider");
   expect(text).not.toContain("No fixtures this morning");
@@ -375,13 +379,100 @@ test("when every ESPN scoreboard fails, Veikkausliiga's games are still there to
   expect(output()).not.toContain("Football failed");
 });
 
-test("when FotMob fails the morning after a Veikkausliiga pick, its score is left out with a note", async () => {
-  const { feeds } = recordedFeeds({ down: [FOTMOB] });
+test("when veikkausliiga.com fails the morning after a Veikkausliiga pick, its score is left out with a note", async () => {
+  const { feeds } = recordedFeeds({ down: [VEIKKAUSLIIGA] });
   const { text } = await papersOn([
-    { day: "2026-11-08", picks: [{ id: "fotmob-6145893", reason: "Title decider" }], feeds: espnByDay({}) },
+    { day: "2026-11-08", picks: [{ id: "veikkausliiga-4353558", reason: "Title decider" }], feeds: espnByDay({}) },
     { day: "2026-11-09", feeds: { ...feeds, get: async (url) => (new URL(url).hostname === ESPN ? new Response(EMPTY_BOARD) : feeds.get(url)) } },
   ]);
 
   expect(text).toContain("Football Yesterday Some of yesterday's scores couldn't be read.");
   expect(text).not.toContain("HJK");
+});
+
+const LIIGA_PAGE = readFileSync(new URL("./fixtures/feeds/veikkausliiga-ottelut-2026.html", import.meta.url), "utf8");
+/** The recorded match list with game `id`'s row changed by `edit`. */
+function liigaPageWith(id: string, edit: (row: string) => string) {
+  const row = LIIGA_PAGE.match(new RegExp(`<tr[^>]*>(?:(?!</tr>)[\\s\\S])*/ottelut/${id}/[\\s\\S]*?</tr>`))![0];
+  return LIIGA_PAGE.replace(row, edit(row));
+}
+/** The recorded feeds, with ESPN's scoreboards empty and veikkausliiga.com answering `body`. */
+const liigaAnswers = (body: string) => recordedFeeds({ answers: { [ESPN]: EMPTY_BOARD, [VEIKKAUSLIIGA]: body } }).feeds as ReturnType<typeof espnByDay>;
+
+test("a Veikkausliiga kickoff is read as Finnish time, summer or winter, wherever the app runs", async () => {
+  process.env.TZ = "UTC";
+  try {
+    const summer = fakeEngine();
+    await build({ engine: summer.engine, feeds: liigaAnswers(LIIGA_PAGE), now: new Date("2026-04-04T04:40:00Z") }).app.job("make-paper");
+    expect(summer.requests[0]!.prompt).toContain("[veikkausliiga-4036852] 10:00 FC Inter v VPS (Veikkausliiga)");
+
+    const winter = fakeEngine();
+    await build({ engine: winter.engine, feeds: liigaAnswers(LIIGA_PAGE), now: new Date("2026-11-08T05:40:00Z") }).app.job("make-paper");
+    expect(winter.requests[0]!.prompt).toContain("[veikkausliiga-4353558] 13:00 HJK v AC Oulu (Veikkausliiga)");
+  } finally {
+    process.env.TZ = "Europe/Helsinki";
+  }
+});
+
+test("a Veikkausliiga game with no score the next morning isn't finished: no score shows, and nothing is missing", async () => {
+  const unplayed = liigaPageWith("4353558", (row) => row.replace("<span>3 &mdash; 3</span>", "<span> - </span>"));
+  const { text } = await papersOn([
+    { day: "2026-11-08", picks: [{ id: "veikkausliiga-4353558", reason: "Title decider" }], feeds: liigaAnswers(unplayed) },
+    { day: "2026-11-09", feeds: liigaAnswers(unplayed) },
+  ]);
+
+  expect(text).not.toContain("HJK");
+  expect(text).not.toContain("couldn't be read");
+});
+
+test("a Veikkausliiga score counts as final only once 2 h 15 min have passed since kickoff", async () => {
+  const late = liigaPageWith("4353558", (row) => row.replaceAll("15:00", "23:00"));
+  const nightAfter = (at: string) =>
+    papersOn([
+      { day: "2026-11-08", picks: [{ id: "veikkausliiga-4353558", reason: "Title decider" }], feeds: liigaAnswers(late) },
+      { day: "2026-11-09", at: new Date(at), feeds: liigaAnswers(late) },
+    ]);
+
+  // 23:00 + 2 h 15 min is 01:15 in Helsinki on 9.11, 23:15Z on 8.11.
+  expect((await nightAfter("2026-11-08T23:10:00Z")).text).not.toContain("HJK");
+  expect((await nightAfter("2026-11-08T23:20:00Z")).text).toContain("Yesterday HJK 3–3 AC Oulu Veikkausliiga");
+});
+
+test("a Veikkausliiga game with no kickoff time yet is left out, and the rest of the round is still there", async () => {
+  const untimed = liigaPageWith("4353569", (row) => row.replace(/(<td class="desktop-only align-center">)\s*\d{1,2}:\d{2}\s*(<\/td>)/, "$1$2"));
+  const { engine, requests } = fakeEngine();
+  const { app, output } = build({ engine, feeds: liigaAnswers(untimed), now: LEAGUE_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(requests[0]!.prompt).toContain("[veikkausliiga-4353558] 15:00 HJK v AC Oulu (Veikkausliiga)");
+  expect(requests[0]!.prompt).not.toContain("KuPS v FC Inter");
+  expect(output()).not.toContain("Veikkausliiga failed");
+});
+
+test("before the season's match list is published, there are no Veikkausliiga games and nothing failed", async () => {
+  const { feeds } = recordedFeeds({ answers: { [ESPN]: scoreboard("scheduled") } });
+  const unpublished: typeof feeds.get = async (url) =>
+    new URL(url).hostname === VEIKKAUSLIIGA ? new Response("Not found", { status: 404 }) : feeds.get(url);
+  const { engine, requests } = fakeEngine();
+  const { app, output } = build({ engine, feeds: { ...feeds, get: unpublished }, now: new Date("2027-01-05T04:40:00Z") });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(requests[0]!.prompt).not.toContain("(Veikkausliiga)");
+  expect(output()).not.toContain("Veikkausliiga failed");
+});
+
+test("a match list that doesn't read as expected is a Veikkausliiga failure saying why, and ESPN's games are still there", async () => {
+  const changed = {
+    "<html><body><p>Huoltokatko</p></body></html>": "the match list has no games table",
+    [LIIGA_PAGE.replace(/<tbody>[\s\S]*<\/tbody>/, "<tbody></tbody>")]: "the match list has no games",
+    [liigaPageWith("4353565", (row) => row.replace(/<a href="\/tilastot[^"]*\/4353565\/">[^<]*<\/a>/, "IF Gnistan - VPS"))]: "game 4 of the match list couldn't be read",
+  };
+  for (const [body, why] of Object.entries(changed)) {
+    const { engine, requests } = fakeEngine();
+    const { app, output } = build({ engine, feeds: recordedFeeds({ answers: { [ESPN]: scoreboard("scheduled"), [VEIKKAUSLIIGA]: body } }).feeds, now: CUP_DAY });
+    expect(await app.job("make-paper")).toBe(0);
+
+    expect(requests[0]!.prompt).toContain("[401932935] 21:45 Bayern Munich v Hertha Berlin");
+    expect(output()).toContain(`Football: Veikkausliiga failed (veikkausliiga.com: ${why})`);
+  }
 });
