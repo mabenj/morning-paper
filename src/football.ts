@@ -21,7 +21,8 @@ export const VEIKKAUSLIIGA_CREDIT = "Veikkausliiga from FotMob";
 
 /**
  * The leagues Claude picks from: the big five, the UEFA club competitions, the major domestic cups, and men's and
- * women's internationals. Veikkausliiga comes from FotMob: ESPN has no data for it.
+ * women's internationals. Veikkausliiga comes from FotMob: ESPN has no data for it. The women's Euro qualifiers are
+ * played as the Women's Nations League, so `uefa.w.nations` covers them: ESPN has no slug of their own.
  */
 const LEAGUES = [
   "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
