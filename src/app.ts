@@ -3,10 +3,11 @@ import type { Database } from "bun:sqlite";
 import { createStore } from "./store";
 import { nameDays } from "./namedays";
 import { paperText, renderArchive, renderLogin, renderPaper, renderProfile, type PaperView } from "./page";
-import { checkItems } from "./links";
+import { checkDeals, checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, storyId, type RecentStory } from "./prompt";
 import { readFeeds } from "./feeds";
 import { choosePicks, footballLine, lastNight, readFixtures } from "./football";
+import { dealsLine, readDealThreads, type ShownDeal } from "./deals";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
 
@@ -54,6 +55,9 @@ export type PaperItem = Omit<Item, "updateOf"> & { update: { id: string; headlin
 
 /** The login check warns this many days before the token's year runs out. */
 const WARN_DAYS = 10;
+
+/** The prompt names the Deals of this many days' papers; older ones are long gone from the deals Feed's threads. */
+const SHOWN_DEALS_DAYS = 30;
 
 /** Fewer items than this, after the link check, is no paper: a slow day still has four stories worth reading. */
 const MIN_ITEMS = 4;
@@ -157,9 +161,20 @@ export function createApp(deps: AppDeps) {
       footballProblems.push(`Football failed (ESPN: ${error.message})`);
       return null;
     });
-    const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text), fixtures: football?.fixtures ?? null });
+    // Claude picks Deals from the deals Feed's threads, so they're read before the Run too.
+    const dealProblems: string[] = [];
+    const dealThreads = await readDealThreads(deps.feeds, now, dealProblems).catch((error: Error) => {
+      dealProblems.push(`Deals failed (io-tech: ${error.message})`);
+      return null;
+    });
+    const shown = shownDeals(now);
+    const lately = dayOf(new Date(now.getTime() - SHOWN_DEALS_DAYS * DAY_MS));
+    const prompt = paperPrompt({
+      now, profile: text, recent, notes: notes.map((note) => note.text), fixtures: football?.fixtures ?? null, dealThreads,
+      shownDeals: shown.filter(({ date }) => date >= lately),
+    });
     const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
-    for (const problem of [...feeds.problems, ...footballProblems]) deps.print(problem);
+    for (const problem of [...feeds.problems, ...footballProblems, ...dealProblems]) deps.print(problem);
     if (!run.ok && run.loginRejected) throw new LoginNeeded(rejected(run));
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
@@ -176,7 +191,9 @@ export function createApp(deps: AppDeps) {
     const chosen = football && choosePicks((run.output as { picks?: unknown } | null)?.picks, football);
     for (const pick of chosen?.ignored ?? []) deps.print(`Not a fixture: pick ${pick} isn't among today's games.`);
     const scores = football && before ? lastNight(before.lines?.football?.picks ?? [], football) : undefined;
-    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks, scores) };
+    const deals = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
+    for (const { deal, reason } of deals?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
+    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks, scores), deals: deals && dealsLine(deals.kept) };
     const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
@@ -186,6 +203,13 @@ export function createApp(deps: AppDeps) {
     const weekAgo = dayOf(new Date(now.getTime() - WEEK_MS));
     return store.paperDatesBetween(weekAgo, dayOf(now)).flatMap((date) =>
       store.paperOn(date)!.items.map((item, i) => ({ id: storyId(date, i + 1), headline: item.headline, source: item.source })),
+    );
+  }
+
+  /** Every Deal the papers before `now`'s day showed, newest paper first. */
+  function shownDeals(now: Date): ShownDeal[] {
+    return store.paperDatesBetween("", dayOf(now)).flatMap((date) =>
+      (store.paperOn(date)!.lines?.deals?.deals ?? []).map((deal) => ({ date, deal })),
     );
   }
 

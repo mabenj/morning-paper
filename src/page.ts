@@ -6,6 +6,7 @@ import type { LoginOutcome, TokenDates } from "./login";
 import { dateWithoutYear, dayOf, localDay, localDayAndTime, longDate, shortDate, shortDayDate } from "./dates";
 import { flagDay } from "./flagdays";
 import { kickoffTime, scoreLine } from "./football";
+import { dealTitle } from "./deals";
 import { storyPlace } from "./prompt";
 
 /** `lines` is null for a paper made before it had Feed lines. */
@@ -138,6 +139,11 @@ article details > p { font-family: var(--serif); font-size: 1.06rem; line-height
 .games b { font-size: 0.92rem; font-weight: 600; } .games small { margin-left: 0.3rem; color: var(--muted); font-size: 0.72rem; }
 .games span { display: block; font-size: 0.82rem; color: var(--soft); }
 .games + .tile-h { margin-top: 0.6rem; }
+.deals ul { margin: 0; padding: 0; list-style: none; }
+.deals li { padding: 0.8rem 0; border-top: 1px solid var(--line); }
+.deals li:first-child { border-top: 0; }
+.deals a { font-weight: 600; color: inherit; }
+.deals p { margin: 0.25rem 0 0; color: var(--soft); font-size: 0.92rem; }
 textarea, input { width: 100%; padding: 0.7rem; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 form > button, .login button { margin-top: 0.6rem; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .note { margin-top: 1.5rem; }
@@ -450,6 +456,15 @@ function sections(items: PaperItem[], ctx: ItemContext) {
   return [...groups.map((g) => `<section id="${g.id}"${g.style}><h2>${esc(g.name)} <span>${g.count}</span></h2>${g.html}</section>`)].join("\n");
 }
 
+/** The Deals widget at the foot of the paper, each Deal linking to its io-tech thread. Absent when there are none; a note when the Feed failed. */
+function dealsWidget(line: FeedLine | null | undefined) {
+  if (line === null) return `<section class="deals" aria-label="Deals"><h2>Deals</h2><p class="tile-none">The deal forums couldn't be read this morning.</p></section>`;
+  if (!line?.deals?.length) return "";
+  const deals = line.deals.map((d) =>
+    `<li><a href="${esc(d.url)}" rel="noopener noreferrer">${esc(dealTitle(d))}</a>${d.why ? `<p>${esc(d.why)}</p>` : ""}</li>`);
+  return `<section class="deals" aria-label="Deals"><h2>Deals</h2><ul>${deals.join("")}</ul></section>`;
+}
+
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
 /** What the calendar says of the paper's date, for the line under it: the flag day and the name days. */
@@ -461,6 +476,10 @@ function dayFacts(paper: PaperView) {
 /** The football widget as the dry-run prints it: the games and scores, a note when the Feed failed, nothing when it has none. */
 const footballText = (line: FeedLine | null | undefined) =>
   line === null ? ["Football: no fixtures this morning."] : line?.picks?.length || line?.scores?.length || line?.missing?.length ? [line.text] : [];
+
+/** The Deals as the dry-run prints them, after the items: a note when the Feed failed, nothing when there are none. */
+const dealsText = (line: FeedLine | null | undefined) =>
+  line === null ? ["", "Deals: the deal forums couldn't be read this morning."] : line?.deals?.length ? ["", line.text] : [];
 
 /** The paper as plain text, for the dry-run. */
 export function paperText(paper: PaperView) {
@@ -474,6 +493,7 @@ export function paperText(paper: PaperView) {
     ...(facts.length ? [facts.join(" · ")] : []),
     ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : []), ...footballText(paper.lines.football)] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
+    ...dealsText(paper.lines?.deals),
   ].join("\n");
 }
 
@@ -511,6 +531,7 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
 ${"roads" in (paper.lines ?? {}) ? widgets(paper.lines!, paper.date === dayOf(now) ? now : null) : feedLines(paper.lines)}
 ${thisWeek}
 ${sections(paper.items, { paperId: paper.id, owner })}
+${dealsWidget(paper.lines?.deals)}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
 <footer><p>${esc(credits(paper.lines))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);
 }
