@@ -1,12 +1,26 @@
 // What Claude is asked each morning and each Sunday night, and the shapes its answers must take.
 import type { FeedbackEvent } from "./store";
 import { DAY_MS, localDay } from "./dates";
+import { fixtureLine, type Fixture } from "./football";
 
 export const ITEM_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["items"],
+  required: ["items", "picks"],
   properties: {
+    picks: {
+      type: "array",
+      description: "Today's notable football games, from the fixtures list",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["id", "reason"],
+        properties: {
+          id: { type: "string", description: "The fixture's id from the fixtures list" },
+          reason: { type: "string", description: "A few words on why the game matters" },
+        },
+      },
+    },
     items: {
       type: "array",
       items: {
@@ -55,8 +69,24 @@ ${notes.map((note) => `- ${oneLine(note)}`).join("\n")}
 </notes>`
     : "";
 
-export function paperPrompt(options: { now: Date; profile: string; recent: RecentStory[]; notes?: string[] }) {
-  const { now, profile, recent, notes = [] } = options;
+/** The day's Fixtures for Claude to pick the notable games from; null when the football Feed failed. */
+function footballSection(fixtures: Fixture[] | null) {
+  const list = fixtures === null
+    ? "The fixtures couldn't be read this morning, so pick none."
+    : fixtures.length ? fixtures.map((f) => `[${f.id}] ${fixtureLine(f)}`).join("\n") : "No games today.";
+  return `The paper also lists today's notable football games, from these fixtures (kickoff in the reader's time, home team first):
+
+<fixtures>
+${list}
+</fixtures>
+
+Pick every notable game, with no limit: top clubs or nations meeting, finals, semi-finals and other decisive knockout games, and games in a title race or a relegation fight. Judge each game on its own, not on any favourite team. Finland's men's games are always shown; pick them too, with a reason. For each pick give the fixture's id and a short reason, such as "1st vs 2nd" or "CL semi-final, 2nd leg". Pick only from the list above; on a day with nothing notable, pick none.
+
+No item may merely announce a game: the paper lists the games, so a football item must be a real story, such as a transfer, a sacked manager or what a result means.`;
+}
+
+export function paperPrompt(options: { now: Date; profile: string; recent: RecentStory[]; notes?: string[]; fixtures?: Fixture[] | null }) {
+  const { now, profile, recent, notes = [], fixtures = [] } = options;
   const history = recent.length
     ? recent.map((story) => `[${story.id}] ${story.headline} (${story.source})`).join("\n")
     : "No stories covered in the last week.";
@@ -86,6 +116,8 @@ Cover only what's new. Leave out a story already covered there unless it has a r
 Must-know: Mark 2-3 items as mustKnow. These are the biggest stories in the reader's country and the world today, chosen on breadth of coverage regardless of the reader's interests. Give them the Topic they belong to as well.
 
 Each item: a headline, the source's name, the url, the topic, mustKnow, a summary of what happened in 2-3 sentences, and whyItMatters in one line.
+
+${footballSection(fixtures)}
 
 Every item's url must be the exact URL of the article as it appeared in a search result or a page you fetched in this run. Do not guess or construct URLs.
 

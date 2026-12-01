@@ -5,6 +5,7 @@ import { roadWords, type Brief, type FeedLine, type FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
 import { dateWithoutYear, dayOf, localDay, localDayAndTime, longDate, shortDate, shortDayDate } from "./dates";
 import { flagDay } from "./flagdays";
+import { kickoffTime } from "./football";
 import { storyPlace } from "./prompt";
 
 /** `lines` is null for a paper made before it had Feed lines. */
@@ -126,6 +127,12 @@ article details > p { font-family: var(--serif); font-size: 1.06rem; line-height
 .markets span { font-size: 0.88rem; font-weight: 600; } .markets small { margin-left: 0.3rem; font-weight: 500; color: var(--muted); font-size: 0.72rem; }
 .markets strong { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .markets li.missing { color: var(--muted); font-size: 0.85rem; }
+.games { margin: 0.45rem 0 0; padding: 0; list-style: none; }
+.games li { display: flex; gap: 0.8rem; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+.games li:first-child { border-top: 0; }
+.games time { flex: none; font-size: 0.88rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.games b { font-size: 0.92rem; font-weight: 600; } .games small { margin-left: 0.3rem; color: var(--muted); font-size: 0.72rem; }
+.games span { display: block; font-size: 0.82rem; color: var(--soft); }
 textarea, input { width: 100%; padding: 0.7rem; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 form > button, .login button { margin-top: 0.6rem; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .note { margin-top: 1.5rem; }
@@ -324,12 +331,25 @@ function markets(line: FeedLine | null) {
 </section>`;
 }
 
+/** The day's notable games: kickoff, teams, competition and Claude's reason. Absent when there are none; a note when the Feed failed. */
+function football(line: FeedLine | null | undefined) {
+  if (line === null) return `<section class="tile" aria-label="Football"><p class="tile-h">Football today</p><p class="tile-none">No fixtures this morning.</p></section>`;
+  if (!line?.picks?.length) return "";
+  const games = line.picks.map((p) =>
+    `<li><time>${esc(kickoffTime(p.kickoff))}</time><div><b>${esc(p.home)} – ${esc(p.away)}</b> <small>${esc(p.competition)}</small>${p.reason ? `<span>${esc(p.reason)}</span>` : ""}</div></li>`);
+  return `<section class="tile" aria-label="Football">
+  <p class="tile-h">Football today</p>
+  <ul class="games">${games.join("")}</ul>
+</section>`;
+}
+
 /** The widgets, for a paper made since they came in; `now` is set when the paper is today's. */
 function widgets(lines: FeedLines, now: Date | null) {
   return `<div class="widgets">
 ${weatherBand(lines.weather, lines.roads, now)}
 ${electricity(lines.spot, now)}
 ${markets(lines.markets)}
+${football(lines.football)}
 </div>`;
 }
 
@@ -419,6 +439,10 @@ function sections(items: PaperItem[], ctx: ItemContext) {
 
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
+/** The football widget as the dry-run prints it: the games, a note when the Feed failed, nothing when none were picked. */
+const footballText = (line: FeedLine | null | undefined) =>
+  line === null ? ["Football: no fixtures this morning."] : line?.picks?.length ? [line.text] : [];
+
 /** The paper as plain text, for the dry-run. */
 export function paperText(paper: PaperView) {
   const block = (i: PaperItem) =>
@@ -427,7 +451,7 @@ export function paperText(paper: PaperView) {
   const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
   return [
     `Morning paper, ${longDate(paper.date)}`,
-    ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : [])] : []),
+    ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : []), ...footballText(paper.lines.football)] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
   ].join("\n");
 }

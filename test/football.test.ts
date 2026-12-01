@@ -1,0 +1,178 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { readFileSync } from "node:fs";
+import { build, fakeEngine, page, plain, recordedFeeds, recordedRun } from "./helpers";
+
+// Kickoffs are shown in Finnish time, so these tests read the clock in Helsinki.
+const zone = process.env.TZ;
+beforeAll(() => void (process.env.TZ = "Europe/Helsinki"));
+afterAll(() => void (zone === undefined ? delete process.env.TZ : (process.env.TZ = zone)));
+
+const ESPN = "site.api.espn.com";
+const scoreboard = (name: string) => readFileSync(new URL(`./fixtures/feeds/espn-scoreboard-${name}.json`, import.meta.url), "utf8");
+
+/** 06:40 in Helsinki on Tuesday 1.12.2026, the day of the German Cup recording. */
+const CUP_DAY = new Date("2026-12-01T04:40:00Z");
+
+type PickAnswer = { id: string; reason: string };
+/** The recorded run, with Claude's picks added to its answer. */
+const picking = (...picks: PickAnswer[]) => fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks }))).engine;
+const espnAnswers = (body: string) => recordedFeeds({ answers: { [ESPN]: body } }).feeds;
+
+/** Makes the day's paper with Claude picking `picks`, and gives the page as a reader sees it and the job's output. */
+async function paperPicking(picks: PickAnswer[], options: { espn?: string; now?: Date } = {}) {
+  const { app, output } = build({ engine: picking(...picks), feeds: espnAnswers(options.espn ?? scoreboard("scheduled")), now: options.now ?? CUP_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+  return { app, text: plain((await page(app)).html), output: output() };
+}
+
+test("Claude is asked with the day's fixtures, what makes a game notable, and that no Item merely announces a game", async () => {
+  const { engine, requests } = fakeEngine();
+  const { app } = build({ engine, feeds: recordedFeeds({ answers: { [ESPN]: scoreboard("scheduled") } }).feeds, now: CUP_DAY });
+  await app.job("make-paper");
+
+  const [{ prompt }] = requests;
+  expect(prompt).toContain("[401932919] 19:00 Holstein Kiel v FC Cologne (German Cup, Round of 16)");
+  expect(prompt).toContain("[401932935] 21:45 Bayern Munich v Hertha Berlin (German Cup, Round of 16)");
+  expect(prompt).toContain("top clubs or nations");
+  expect(prompt).toContain("semi-finals");
+  expect(prompt).toContain("relegation");
+  expect(prompt).toContain("No item may merely announce a game");
+  // Every league answers with the same recording here, and each game is listed once.
+  expect(prompt.match(/\[401932919\]/g)).toHaveLength(1);
+});
+
+test("a picked game shows after the Markets with its kickoff in Finnish time, its teams and competition, and Claude's reason", async () => {
+  const { text } = await paperPicking([{ id: "401932935", reason: "Holders Bayern host a Hertha side top of 2. Bundesliga" }]);
+
+  expect(text).toContain("Football today 21:45 Bayern Munich – Hertha Berlin German Cup Holders Bayern host a Hertha side top of 2. Bundesliga");
+  expect(text.indexOf("Markets")).toBeLessThan(text.indexOf("Football today"));
+  expect(text.indexOf("Football today")).toBeLessThan(text.indexOf("Must-know"));
+  expect(text).not.toContain("Holstein Kiel");
+});
+
+test("a pick whose id isn't among the day's fixtures is ignored, and the job says so", async () => {
+  const { text, output } = await paperPicking([
+    { id: "999999999", reason: "A derby that isn't on today" },
+    { id: "401932919", reason: "Kiel's first cup quarter-final in reach" },
+  ]);
+
+  expect(text).toContain("19:00 Holstein Kiel – FC Cologne German Cup Kiel's first cup quarter-final in reach");
+  expect(text).not.toContain("A derby that isn't on today");
+  expect(output).toContain("Not a fixture: pick 999999999 (A derby that isn't on today)");
+});
+
+test("Finland's men's game shows even when Claude leaves it out, without a reason", async () => {
+  const { text } = await paperPicking([], { espn: scoreboard("finland-men"), now: new Date("2026-11-15T04:40:00Z") });
+
+  expect(text).toContain("Football today 19:00 Finland – San Marino UEFA Nations League Must-know");
+  expect(text).not.toContain("England");
+});
+
+test("Finland's women's game is shown only when Claude picks it", async () => {
+  const left = await paperPicking([], { espn: scoreboard("finland-women") });
+  expect(left.text).not.toContain("Finland");
+
+  const picked = await paperPicking([{ id: "401916359", reason: "Play-off for the World Cup, 1st leg" }], { espn: scoreboard("finland-women") });
+  expect(picked.text).toContain("18:30 Finland – Italy FIFA Women's World Cup Qualifying - UEFA Play-off for the World Cup, 1st leg");
+});
+
+test("a game in the early hours of the Finnish day shows, though ESPN files it under the day before", async () => {
+  const { feeds } = recordedFeeds();
+  const byDay: typeof feeds.get = async (url) =>
+    new URL(url).hostname !== ESPN ? feeds.get(url)
+      : new Response(url.endsWith("dates=20260329") ? scoreboard("penalties") : JSON.stringify({ leagues: [], events: [] }));
+  const { app } = build({ engine: picking(), feeds: { ...feeds, get: byDay }, now: new Date("2026-03-30T03:40:00Z") });
+  await app.job("make-paper");
+
+  const text = plain((await page(app)).html);
+  expect(text).toContain("Football today 06:00 Cape Verde – Finland International Friendly");
+  // France's game kicked off at 22:00 the evening before.
+  expect(text).not.toContain("France");
+});
+
+test("with no games picked the widget is absent, with nothing in its place", async () => {
+  const { app } = build({ engine: picking(), feeds: espnAnswers(scoreboard("scheduled")), now: CUP_DAY });
+  await app.job("make-paper");
+  const { html } = await page(app);
+
+  expect(plain(html)).not.toContain("Football");
+  expect(plain(html)).not.toContain("ESPN");
+  expect(html).not.toContain('aria-label="Football"');
+});
+
+test("when ESPN fails, the widget is left out with a note, Claude is told there are no fixtures, and the paper is still made", async () => {
+  const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "401932935", reason: "Cup tie" }] })));
+  const { app, output } = build({ engine, feeds: recordedFeeds({ down: [ESPN] }).feeds, now: CUP_DAY });
+
+  expect(await app.job("make-paper")).toBe(0);
+  const text = plain((await page(app)).html);
+  expect(text).toContain("Football today No fixtures this morning. Must-know");
+  expect(text).not.toContain("Bayern");
+  expect(output()).toContain("Football failed (ESPN: HTTP 503)");
+  expect(requests[0]!.prompt).toContain("The fixtures couldn't be read this morning");
+});
+
+test("the paper is made as usual with ESPN's default scoreboard, which has no games on the test morning", async () => {
+  const { app, output } = build();
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(plain((await page(app)).html)).not.toContain("Football");
+  expect(output()).not.toContain("Football failed");
+});
+
+test("an archived paper shows its games as they were, whatever ESPN says later", async () => {
+  const db = new Database(":memory:");
+  const { app } = build({ db, engine: picking({ id: "401932935", reason: "Holders at home" }), feeds: espnAnswers(scoreboard("scheduled")), now: CUP_DAY });
+  await app.job("make-paper");
+
+  const nextDay = build({ db, feeds: recordedFeeds({ down: [ESPN] }).feeds, now: new Date("2026-12-02T04:40:00Z") }).app;
+  const text = plain((await page(nextDay, "/archive/2026-12-01")).html);
+  expect(text).toContain("Football today 21:45 Bayern Munich – Hertha Berlin German Cup Holders at home");
+  expect(text).toContain("football fixtures from ESPN");
+});
+
+test("the dry-run prints the picked games", async () => {
+  const { app, output } = build({
+    engine: picking({ id: "401932935", reason: "Holders at home" }, { id: "401932919", reason: "Kiel in form" }), feeds: espnAnswers(scoreboard("scheduled")), now: CUP_DAY,
+  });
+  expect(await app.job("dry-run")).toBe(0);
+
+  expect(output()).toContain(
+    "Football today:\n  19:00 Holstein Kiel v FC Cologne (German Cup, Round of 16): Kiel in form\n  21:45 Bayern Munich v Hertha Berlin (German Cup, Round of 16): Holders at home",
+  );
+});
+
+test("a postponed or cancelled game isn't a fixture", async () => {
+  const board = JSON.parse(scoreboard("scheduled"));
+  board.events[2].status.type = { name: "STATUS_POSTPONED", state: "post", completed: false };
+  board.events[3].status.type = { name: "STATUS_CANCELED", state: "post", completed: false };
+  const { engine, requests } = fakeEngine();
+  await build({ engine, feeds: espnAnswers(JSON.stringify(board)), now: CUP_DAY }).app.job("make-paper");
+
+  const [{ prompt }] = requests;
+  expect(prompt).toContain("Holstein Kiel v FC Cologne");
+  expect(prompt).not.toContain("Bayern Munich");
+  expect(prompt).not.toContain("Darmstadt");
+});
+
+test("a league whose scoreboard fails leaves the other leagues' games, and the job says which failed", async () => {
+  const { feeds } = recordedFeeds();
+  const cupDown: typeof feeds.get = async (url) =>
+    url.includes("/ger.dfb_pokal/") ? new Response("Service unavailable", { status: 503 })
+      : new URL(url).hostname === ESPN ? new Response(scoreboard("finland-women")) : feeds.get(url);
+  const { app, output } = build({ engine: picking({ id: "401916358", reason: "England away" }), feeds: { ...feeds, get: cupDown }, now: CUP_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(plain((await page(app)).html)).toContain("19:00 Ukraine – England");
+  expect(output()).toContain("Football: some scoreboards failed (ger.dfb_pokal 20261130: HTTP 503; ger.dfb_pokal 20261201: HTTP 503)");
+});
+
+test("a fixture in the prompt says where in its competition the game stands", async () => {
+  const { engine, requests } = fakeEngine();
+  await build({ engine, feeds: espnAnswers(scoreboard("second-leg")), now: new Date("2026-05-06T03:40:00Z") }).app.job("make-paper");
+
+  expect(requests[0]!.prompt).toContain(
+    "[401862895] 22:00 Bayern Munich v Paris Saint-Germain (UEFA Champions League, Semifinals; 2nd Leg - Paris Saint-Germain advance 6-5 on aggregate)",
+  );
+});

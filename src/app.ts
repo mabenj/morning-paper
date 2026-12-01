@@ -5,6 +5,7 @@ import { paperText, renderArchive, renderLogin, renderPaper, renderProfile, type
 import { checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, storyId, type RecentStory } from "./prompt";
 import { readFeeds } from "./feeds";
+import { choosePicks, footballLine, readFixtures } from "./football";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
 
@@ -142,9 +143,15 @@ export function createApp(deps: AppDeps) {
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
     const recent = recentStories(now);
     const notes = store.unappliedNotes();
-    const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text) });
+    // Claude picks the day's games from the football Feed, so it's read before the Run.
+    const footballProblems: string[] = [];
+    const football = await readFixtures(deps.feeds, now, footballProblems).catch((error: Error) => {
+      footballProblems.push(`Football failed (ESPN: ${error.message})`);
+      return null;
+    });
+    const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text), fixtures: football?.fixtures ?? null });
     const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
-    for (const problem of feeds.problems) deps.print(problem);
+    for (const problem of [...feeds.problems, ...footballProblems]) deps.print(problem);
     if (!run.ok && run.loginRejected) throw new LoginNeeded(rejected(run));
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
@@ -158,7 +165,10 @@ export function createApp(deps: AppDeps) {
       if (updateOf && !earlier) deps.print(`Not an Update: ${item.headline} names ${updateOf}, which no recent paper has.`);
       return { ...item, update: earlier ? { id: earlier.id, headline: earlier.headline } : null };
     });
-    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines: feeds.lines, items };
+    const chosen = football && choosePicks((run.output as { picks?: unknown } | null)?.picks, football);
+    for (const pick of chosen?.ignored ?? []) deps.print(`Not a fixture: pick ${pick} isn't among today's games.`);
+    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks) };
+    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 

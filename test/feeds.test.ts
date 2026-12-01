@@ -163,7 +163,7 @@ test("when every feed fails, each line says so and the paper is still made", asy
   const { feeds } = recordedFeeds();
   const { text } = await paperWith({ ...feeds, get: async () => Promise.reject(new Error("network down")) });
 
-  expect(text).toContain("Weather No forecast this morning. Electricity today No prices this morning. Markets No figures this morning. Must-know");
+  expect(text).toContain("Weather No forecast this morning. Electricity today No prices this morning. Markets No figures this morning. Football today No fixtures this morning. Must-know");
   expect(text).not.toContain("Roads");
   expect(text).not.toContain("Data:");
 });
@@ -234,6 +234,7 @@ async function olderPaper(strip: (line: Record<string, unknown>) => void) {
   const { json } = db.query("SELECT json FROM feed_lines").get() as { json: string };
   const lines = JSON.parse(json);
   delete lines.roads;
+  delete lines.football;
   for (const line of Object.values(lines) as Record<string, unknown>[]) for (const key of ["day", "slots", "figures", "missing"]) delete line[key];
   for (const line of Object.values(lines) as Record<string, unknown>[]) strip(line);
   db.run("UPDATE feed_lines SET json = ?", [JSON.stringify(lines)]);

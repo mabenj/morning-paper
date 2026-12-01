@@ -116,6 +116,8 @@ const FEED_RECORDINGS: Record<string, string> = {
   "quote.cnbc.com": "cnbc-quotes.json",
   "data-api.ecb.europa.eu": "ecb-eurusd.csv",
   "tie.digitraffic.fi": "digitraffic-forecasts.json",
+  // Every league's scoreboard, any day: the German Cup's games of 1.12.2026.
+  "site.api.espn.com": "espn-scoreboard-scheduled.json",
 };
 
 /** The morning the feed recordings are for: 06:40 in Helsinki on Sunday 29.11.2026. */
