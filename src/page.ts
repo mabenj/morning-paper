@@ -18,6 +18,8 @@ export type PaperView = {
 /** What the owner sees on top of the paper. Null for every other reader. */
 export type OwnerView = {
   votes: Map<number, Vote>;
+  /** The owner's standing vote on each Deal, by its place among the paper's Deals. */
+  dealVotes: Map<number, Vote>;
   notes: string[];
   /** Monday's "Your profile this week": the weekly revision's reason. */
   thisWeek?: string | null;
@@ -144,6 +146,7 @@ article details > p { font-family: var(--serif); font-size: 1.06rem; line-height
 .deals li:first-child { border-top: 0; }
 .deals a { font-weight: 600; color: inherit; }
 .deals p { margin: 0.25rem 0 0; color: var(--soft); font-size: 0.92rem; }
+.deals .vote { margin-top: 0.45rem; }
 textarea, input { width: 100%; padding: 0.7rem; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 form > button, .login button { margin-top: 0.6rem; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .note { margin-top: 1.5rem; }
@@ -391,6 +394,13 @@ function updateLine(item: PaperItem) {
   return `\n  <p class="update"><strong>Update</strong> to <a href="${esc(href)}">${esc(item.update.headline)}</a> (${esc(dateWithoutYear(date))})</p>`;
 }
 
+/** The owner's 👍/👎 on the item or Deal at `base`, with their standing vote pressed. */
+function voteForm(base: string, vote: Vote | undefined) {
+  const button = (value: Vote, label: string, emoji: string) =>
+    `<button name="vote" value="${value}" aria-label="${label}" aria-pressed="${vote === value}">${emoji}</button>`;
+  return `<form class="vote" method="post" action="${base}/vote">${button("up", "More like this", "👍")}${button("down", "Less like this", "👎")}</form>`;
+}
+
 /** The paper an item is drawn in: its saved id, if any, and what the owner sees. */
 type ItemContext = { paperId?: number; owner: OwnerView };
 
@@ -400,12 +410,7 @@ function article(item: PaperItem, n: number, ctx: ItemContext, showTopic: boolea
   const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/items/${position}`;
   // Links go through the app, which counts the owner's opens and redirects to the article.
   const href = base ? `${base}/open` : esc(item.url);
-  const vote = ctx.owner?.votes.get(position);
-  const button = (value: Vote, label: string, emoji: string) =>
-    `<button name="vote" value="${value}" aria-label="${label}" aria-pressed="${vote === value}">${emoji}</button>`;
-  const buttons = ctx.owner && base
-    ? `<form class="vote" method="post" action="${base}/vote">${button("up", "More like this", "👍")}${button("down", "Less like this", "👎")}</form>`
-    : "";
+  const buttons = ctx.owner && base ? voteForm(base, ctx.owner.votes.get(position)) : "";
   // The page is in English; Claude's text in another language is marked so, for hyphenation and screen readers.
   const lang = item.language === "en" ? "" : ` lang="${esc(item.language)}"`;
   return `<article id="item-${n}">
@@ -456,12 +461,18 @@ function sections(items: PaperItem[], ctx: ItemContext) {
   return [...groups.map((g) => `<section id="${g.id}"${g.style}><h2>${esc(g.name)} <span>${g.count}</span></h2>${g.html}</section>`)].join("\n");
 }
 
-/** The Deals widget at the foot of the paper, each Deal linking to its io-tech thread. Absent when there are none; a note when the Feed failed. */
-function dealsWidget(line: FeedLine | null | undefined) {
+/**
+ * The Deals widget at the foot of the paper, each Deal linking to its io-tech thread through the app, which counts the owner's opens.
+ * Absent when there are none; a note when the Feed failed.
+ */
+function dealsWidget(line: FeedLine | null | undefined, ctx: ItemContext) {
   if (line === null) return `<section class="deals" aria-label="Deals"><h2>Deals</h2><p class="tile-none">The deal forums couldn't be read this morning.</p></section>`;
   if (!line?.deals?.length) return "";
-  const deals = line.deals.map((d) =>
-    `<li><a href="${esc(d.url)}" rel="noopener noreferrer">${esc(dealTitle(d))}</a>${d.why ? `<p>${esc(d.why)}</p>` : ""}</li>`);
+  const deals = line.deals.map((d, position) => {
+    const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/deals/${position}`;
+    const buttons = ctx.owner && base ? voteForm(base, ctx.owner.dealVotes.get(position)) : "";
+    return `<li id="deal-${position + 1}"><a href="${base ? `${base}/open` : esc(d.url)}" rel="noopener noreferrer">${esc(dealTitle(d))}</a>${d.why ? `<p>${esc(d.why)}</p>` : ""}${buttons}</li>`;
+  });
   return `<section class="deals" aria-label="Deals"><h2>Deals</h2><ul>${deals.join("")}</ul></section>`;
 }
 
@@ -531,7 +542,7 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
 ${"roads" in (paper.lines ?? {}) ? widgets(paper.lines!, paper.date === dayOf(now) ? now : null) : feedLines(paper.lines)}
 ${thisWeek}
 ${sections(paper.items, { paperId: paper.id, owner })}
-${dealsWidget(paper.lines?.deals)}
+${dealsWidget(paper.lines?.deals, { paperId: paper.id, owner })}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
 <footer><p>${esc(credits(paper.lines))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);
 }
