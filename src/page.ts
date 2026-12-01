@@ -5,7 +5,7 @@ import { roadWords, type Brief, type FeedLine, type FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
 import { dateWithoutYear, dayOf, localDay, localDayAndTime, longDate, shortDate, shortDayDate } from "./dates";
 import { flagDay } from "./flagdays";
-import { kickoffTime } from "./football";
+import { kickoffTime, scoreLine } from "./football";
 import { dealTitle } from "./deals";
 import { storyPlace } from "./prompt";
 
@@ -138,6 +138,7 @@ article details > p { font-family: var(--serif); font-size: 1.06rem; line-height
 .games time { flex: none; font-size: 0.88rem; font-weight: 650; font-variant-numeric: tabular-nums; }
 .games b { font-size: 0.92rem; font-weight: 600; } .games small { margin-left: 0.3rem; color: var(--muted); font-size: 0.72rem; }
 .games span { display: block; font-size: 0.82rem; color: var(--soft); }
+.games + .tile-h { margin-top: 0.6rem; }
 .deals ul { margin: 0; padding: 0; list-style: none; }
 .deals li { padding: 0.8rem 0; border-top: 1px solid var(--line); }
 .deals li:first-child { border-top: 0; }
@@ -341,15 +342,23 @@ function markets(line: FeedLine | null) {
 </section>`;
 }
 
-/** The day's notable games: kickoff, teams, competition and Claude's reason. Absent when there are none; a note when the Feed failed. */
+/**
+ * The day's notable games (kickoff, teams, competition and Claude's reason), then last night's scores. Absent when it
+ * has none of them; a note when the Feed failed.
+ */
 function football(line: FeedLine | null | undefined) {
   if (line === null) return `<section class="tile" aria-label="Football"><p class="tile-h">Football today</p><p class="tile-none">No fixtures this morning.</p></section>`;
-  if (!line?.picks?.length) return "";
-  const games = line.picks.map((p) =>
+  const [picks, scores, missing] = [line?.picks ?? [], line?.scores ?? [], line?.missing ?? []];
+  if (!picks.length && !scores.length && !missing.length) return "";
+  const games = picks.map((p) =>
     `<li><time>${esc(kickoffTime(p.kickoff))}</time><div><b>${esc(p.home)} – ${esc(p.away)}</b> <small>${esc(p.competition)}</small>${p.reason ? `<span>${esc(p.reason)}</span>` : ""}</div></li>`);
+  const results = scores.map((s) => `<li><div><b>${esc(scoreLine(s))}</b> <small>${esc(s.competition)}</small></div></li>`);
+  const yesterday = scores.length || missing.length
+    ? `<p class="tile-h">Yesterday</p>${results.length ? `<ul class="games">${results.join("")}</ul>` : ""}${missing.map((m) => `<p class="tile-none">${esc(m)}</p>`).join("")}`
+    : "";
   return `<section class="tile" aria-label="Football">
-  <p class="tile-h">Football today</p>
-  <ul class="games">${games.join("")}</ul>
+  ${picks.length ? `<p class="tile-h">Football today</p>\n  <ul class="games">${games.join("")}</ul>` : `<p class="tile-h">Football</p>`}
+  ${yesterday}
 </section>`;
 }
 
@@ -464,9 +473,9 @@ function dayFacts(paper: PaperView) {
   return [...(flag ? [`Flag day · ${flag}`] : []), ...(paper.nameDays?.length ? [`Nimipäivä: ${paper.nameDays.join(", ")}`] : [])];
 }
 
-/** The football widget as the dry-run prints it: the games, a note when the Feed failed, nothing when none were picked. */
+/** The football widget as the dry-run prints it: the games and scores, a note when the Feed failed, nothing when it has none. */
 const footballText = (line: FeedLine | null | undefined) =>
-  line === null ? ["Football: no fixtures this morning."] : line?.picks?.length ? [line.text] : [];
+  line === null ? ["Football: no fixtures this morning."] : line?.picks?.length || line?.scores?.length || line?.missing?.length ? [line.text] : [];
 
 /** The Deals as the dry-run prints them, after the items: a note when the Feed failed, nothing when there are none. */
 const dealsText = (line: FeedLine | null | undefined) =>
