@@ -116,8 +116,8 @@ const FEED_RECORDINGS: Record<string, string> = {
   "quote.cnbc.com": "cnbc-quotes.json",
   "data-api.ecb.europa.eu": "ecb-eurusd.csv",
   "tie.digitraffic.fi": "digitraffic-forecasts.json",
-  // Veikkausliiga's whole 2026 season, trimmed to the last round's games of 8.11.2026.
-  "www.fotmob.com": "fotmob-veikkausliiga.json",
+  // Veikkausliiga's 2026 match list, any season: its first two games (4.4.2026) and its last three (8.11.2026).
+  "www.veikkausliiga.com": "veikkausliiga-ottelut-2026.html",
   // Every league's scoreboard, any day: the German Cup's games of 1.12.2026.
   "site.api.espn.com": "espn-scoreboard-scheduled.json",
   // Every deal forum's RSS: io-tech's tech deals forum as it was at 10:31 in Helsinki on 1.12.2026.

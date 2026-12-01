@@ -1,4 +1,4 @@
-// The football Feed: the day's Fixtures from ESPN's soccer scoreboards and FotMob's Veikkausliiga, yesterday's final
+// The football Feed: the day's Fixtures from ESPN's soccer scoreboards and veikkausliiga.com's match list, yesterday's final
 // scores from the same, and the games Claude picks from them.
 // Kickoffs, teams, competitions and scores come from the sources only; Claude only chooses which Fixtures show and why.
 import type { Feeds } from "./app";
@@ -7,7 +7,7 @@ import { errorText, readAll } from "./feeds";
 
 /**
  * A game from the football Feed. `kickoff` is an ISO moment; `stage` and `notes` say where in the competition it stands.
- * `league` is the ESPN league's slug, or `veikkausliiga`, whose ids start `fotmob-` so they never meet an ESPN id.
+ * `league` is the ESPN league's slug, or `veikkausliiga`, whose ids start `veikkausliiga-` so they never meet an ESPN id.
  */
 export type Fixture = {
   id: string; league: string; kickoff: string; home: string; away: string; competition: string; stage: string | null; notes: string[];
@@ -18,12 +18,12 @@ export type Pick = Fixture & { reason: string | null };
 export type Score = { id: string; kickoff: string; home: string; away: string; competition: string; goals: [string, string]; after: string | null };
 
 export const FOOTBALL_CREDIT = "football fixtures from ESPN";
-export const VEIKKAUSLIIGA_CREDIT = "Veikkausliiga from FotMob";
+export const VEIKKAUSLIIGA_CREDIT = "Veikkausliiga from veikkausliiga.com";
 
 /**
  * The leagues Claude picks from: the big five, the UEFA club competitions, the major domestic cups, and men's
  * internationals. The owner doesn't follow women's football, so its competitions aren't read. Veikkausliiga comes
- * from FotMob: ESPN has no data for it.
+ * from veikkausliiga.com: ESPN has no data for it.
  */
 const LEAGUES = [
   "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
@@ -32,7 +32,7 @@ const LEAGUES = [
   "fifa.world", "fifa.worldq.uefa", "fifa.wcq.ply", "uefa.euro", "uefa.euroq", "uefa.nations", "fifa.friendly",
 ];
 const VEIKKAUSLIIGA = "veikkausliiga";
-const FOTMOB_PREFIX = "fotmob-";
+const VEIKKAUSLIIGA_PREFIX = "veikkausliiga-";
 
 /** ESPN's id for Finland's men's team. The women's team (7536) has the same name, so only the id tells them apart. */
 const FINLAND_MEN = "458";
@@ -48,11 +48,6 @@ type EspnEvent = {
   }[];
 };
 type Scoreboard = { leagues?: { name?: string }[]; events?: EspnEvent[] };
-type FotmobMatch = {
-  id: string | number; home: { name: string }; away: { name: string };
-  status: { utcTime: string; finished?: boolean; cancelled?: boolean; scoreStr?: string };
-};
-type FotmobLeague = { details?: { name?: string }; fixtures?: { allMatches?: FotmobMatch[] } };
 
 /** A game as a source gives it: its Fixture, whether it's called off, whether Finland's men play, and its final score once it has ended. */
 type Game = { fixture: Fixture; off: boolean; finland: boolean; ended: { goals: [string, string]; after: string | null } | null };
@@ -106,51 +101,89 @@ async function espnGames(feeds: Feeds, days: string[], today: string, problems: 
   return { games, error, unread: new Set(failed.flatMap(({ request }) => (request.day !== today ? [request.league] : []))) };
 }
 
-/** Veikkausliiga's games of the season, from FotMob. */
-async function fotmobGames(feeds: Feeds): Promise<Game[]> {
-  const response = await feeds.get("https://www.fotmob.com/api/data/leagues?id=51");
+/** The UTC moment of a wall-clock time in Helsinki, wherever the app runs: EET (+2) in winter, EEST (+3) in summer. */
+function helsinkiTime(date: string, time: string) {
+  const asUtc = Date.parse(`${date}T${time}:00Z`);
+  const offset = (moment: number) => {
+    const parts = Object.fromEntries(HELSINKI.formatToParts(moment).map((p) => [p.type, p.value]));
+    return Date.UTC(+parts.year!, +parts.month! - 1, +parts.day!, +parts.hour! % 24, +parts.minute!) - moment;
+  };
+  // Helsinki's offset at the guess is right except within an hour of a change, where the second pass fixes it.
+  const guess = asUtc - offset(asUtc);
+  return new Date(asUtc - offset(guess));
+}
+const HELSINKI = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "Europe/Helsinki", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+/**
+ * Veikkausliiga's games of the season, from veikkausliiga.com's match list (`group=0` is every stage; without it the
+ * page lists only the first). Each game is a row of the games table with its date (`data-time`), its kickoff in
+ * Finnish time, a link to the game whose path ends in its id, "Home - Away" as the link's text, and its score as
+ * "3 &mdash; 1", or " - " before it's played. A page that doesn't read that way fails, saying what's missing.
+ */
+async function veikkausliigaGames(feeds: Feeds, now: Date): Promise<Game[]> {
+  const season = dayOf(now).slice(0, 4);
+  const response = await feeds.get(`https://www.veikkausliiga.com/tilastot/${season}/veikkausliiga/ottelut/?group=0`);
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const league = (await response.json()) as FotmobLeague;
-  const competition = league.details?.name?.trim() || "Veikkausliiga";
-  return (league.fixtures?.allMatches ?? []).map((match) => {
-    const goals = match.status.scoreStr?.match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
+  const table = (await response.text()).match(/<table[^>]*id="games"[^>]*>([\s\S]*?)<\/table>/)?.[1];
+  if (!table) throw new Error("the match list has no games table");
+  const rows = [...table.matchAll(/<tr[^>]*data-time="([^"]*)"[^>]*>([\s\S]*?)<\/tr>/g)];
+  if (!rows.length) throw new Error("the match list has no games");
+  return rows.map(([, day, row], i) => {
+    const date = day!.match(/^(\d{4})(\d{2})(\d{2})$/);
+    const link = row!.match(/href="\/tilastot\/[^"]*\/ottelut\/(\d+)\/"[^>]*>([^<]*?)\s+-\s+([^<]*?)\s*<\/a>/);
+    const time = row!.match(/<td class="desktop-only align-center">\s*(\d{1,2}):(\d{2})\s*<\/td>/);
+    if (!date || !link || !time) throw new Error(`game ${i + 1} of the match list couldn't be read`);
+    const kickoff = helsinkiTime(`${date[1]}-${date[2]}-${date[3]}`, `${time[1]!.padStart(2, "0")}:${time[2]}`);
+    const score = row!.match(/<span>\s*(\d+)\s*(?:&mdash;|—)\s*(\d+)\s*<\/span>/);
     return {
       fixture: {
-        id: `${FOTMOB_PREFIX}${match.id}`, league: VEIKKAUSLIIGA, kickoff: match.status.utcTime,
-        home: match.home.name.trim(), away: match.away.name.trim(), competition, stage: null, notes: [],
+        id: `${VEIKKAUSLIIGA_PREFIX}${link[1]}`, league: VEIKKAUSLIIGA, kickoff: kickoff.toISOString(),
+        home: decode(link[2]!), away: decode(link[3]!), competition: "Veikkausliiga", stage: null, notes: [],
       },
-      off: match.status.cancelled === true,
+      off: false,
       finland: false,
-      ended: match.status.finished && !match.status.cancelled && goals ? { goals: [goals[1]!, goals[2]!], after: null } : null,
+      ended: score && kickoff.getTime() + GAME_LENGTH_MS <= now.getTime() ? { goals: [score[1]!, score[2]!], after: null } : null,
     };
   });
 }
 
+/** How long after kickoff a game with a score is surely over: 90 minutes, half-time and stoppage time, with room to spare. */
+const GAME_LENGTH_MS = (2 * 60 + 15) * 60 * 1000;
+
+/** A team name as the page writes it, with its character references decoded. */
+const decode = (html: string) =>
+  html
+    .replace(/&#(\d+);/g, (_, code) => String.fromCodePoint(+code))
+    .replace(/&amp;/g, "&")
+    .trim();
+
 /**
  * The day's Fixtures, the Finland men's games, and with `results` the games that ended yesterday. `unread` are the
- * leagues whose games of yesterday couldn't all be read. Throws when neither ESPN's scoreboards nor FotMob could be
- * read; either one failing leaves the other's games.
+ * leagues whose games of yesterday couldn't all be read. Throws when neither ESPN's scoreboards nor veikkausliiga.com
+ * could be read; either one failing leaves the other's games.
  */
 export async function readFixtures(feeds: Feeds, now: Date, problems: string[], { results: withResults = false } = {}) {
   const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
   const [today, yesterday] = [dayOf(now), dayOf(day(-1))];
   // ESPN's days are US Eastern days, so the early hours of a Finnish day are on the scoreboard of the day before.
   const days = [...(withResults ? [day(-2)] : []), day(-1), now].map(espnDate);
-  const [espn, fotmob] = await Promise.all([
+  const [espn, liiga] = await Promise.all([
     espnGames(feeds, days, espnDate(now), problems),
-    fotmobGames(feeds).then((games) => ({ games, error: null }), (error) => ({ games: [], error: errorText(error) })),
+    veikkausliigaGames(feeds, now).then((games) => ({ games, error: null }), (error) => ({ games: [], error: errorText(error) })),
   ]);
-  if (espn.error && fotmob.error) throw new Error(`ESPN: ${espn.error}; FotMob: ${fotmob.error}`);
+  if (espn.error && liiga.error) throw new Error(`ESPN: ${espn.error}; veikkausliiga.com: ${liiga.error}`);
   if (espn.error) problems.push(`Football: ESPN failed (${espn.error})`);
-  if (fotmob.error) {
-    problems.push(`Football: Veikkausliiga failed (FotMob: ${fotmob.error})`);
+  if (liiga.error) {
+    problems.push(`Football: Veikkausliiga failed (veikkausliiga.com: ${liiga.error})`);
     espn.unread.add(VEIKKAUSLIIGA);
   }
 
   const fixtures = new Map<string, Fixture>();
   const ended = new Map<string, Score>();
   const finland = new Set<string>();
-  for (const { fixture, off, finland: finlandPlays, ended: score } of [...espn.games, ...fotmob.games]) {
+  for (const { fixture, off, finland: finlandPlays, ended: score } of [...espn.games, ...liiga.games]) {
     const kickoff = new Date(fixture.kickoff);
     if (fixtures.has(fixture.id) || ended.has(fixture.id) || Number.isNaN(kickoff.getTime())) continue;
     const game = { ...fixture, kickoff: kickoff.toISOString() };
@@ -207,8 +240,8 @@ export function footballLine(picks: Pick[], { scores = [], unread = false }: { s
 
 /** The sources the shown games came from, as the footer credits them. */
 const credits = (ids: string[]) => [
-  ...(ids.some((id) => !id.startsWith(FOTMOB_PREFIX)) ? [FOOTBALL_CREDIT] : []),
-  ...(ids.some((id) => id.startsWith(FOTMOB_PREFIX)) ? [VEIKKAUSLIIGA_CREDIT] : []),
+  ...(ids.some((id) => !id.startsWith(VEIKKAUSLIIGA_PREFIX)) ? [FOOTBALL_CREDIT] : []),
+  ...(ids.some((id) => id.startsWith(VEIKKAUSLIIGA_PREFIX)) ? [VEIKKAUSLIIGA_CREDIT] : []),
 ];
 
 const SCORES_UNREAD = "Some of yesterday's scores couldn't be read.";
