@@ -5,13 +5,22 @@ import { roadWords, type Brief, type FeedLine, type FeedLines } from "./feeds";
 import type { LoginOutcome, TokenDates } from "./login";
 import { dateWithoutYear, dayOf, localDay, localDayAndTime, longDate, shortDate, shortDayDate } from "./dates";
 import { flagDay } from "./flagdays";
+import { kickoffTime, scoreLine } from "./football";
+import { dealTitle, type PaperDeals } from "./deals";
 import { storyPlace } from "./prompt";
 
-/** `lines` is null for a paper made before it had Feed lines. */
-export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[] };
+/** `lines` is null for a paper made before it had Feed lines. `deals` is null when the deal forums couldn't be read, and absent before the Deals. */
+export type PaperView = {
+  id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[];
+  deals?: PaperDeals | null;
+  /** The date's name days, kept with the paper when it's made; papers made before that have none. */
+  nameDays?: string[];
+};
 /** What the owner sees on top of the paper. Null for every other reader. */
 export type OwnerView = {
   votes: Map<number, Vote>;
+  /** The owner's standing vote on each Deal, by its place among the paper's Deals. */
+  dealVotes: Map<number, Vote>;
   notes: string[];
   /** Monday's "Your profile this week": the weekly revision's reason. */
   thisWeek?: string | null;
@@ -39,8 +48,8 @@ button { font: inherit; cursor: pointer; }
 header .date { margin: 0; font-size: 0.85rem; color: var(--muted); }
 header h1 { margin: 0.1rem 0 0; font-size: 1.85rem; line-height: 1.15; letter-spacing: -0.025em; }
 header h1.dateline { font-family: var(--serif); font-size: 2.1rem; font-weight: 700; letter-spacing: -0.01em; }
-header .flag { display: flex; align-items: center; gap: 0.45rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--soft); }
-header .flag svg { flex: none; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
+header .day { display: flex; align-items: center; gap: 0.45rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--soft); }
+header .day svg { flex: none; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
 header p:not(.date) { margin: 0.4rem 0 0; color: var(--muted); }
 h2 { margin: 1.6rem 0 0; padding-bottom: 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; }
 .figures { display: grid; grid-template-columns: repeat(3, 1fr); margin: 1.3rem 0 0; border-block: 1px solid var(--line); }
@@ -126,6 +135,19 @@ article details > p { font-family: var(--serif); font-size: 1.06rem; line-height
 .markets span { font-size: 0.88rem; font-weight: 600; } .markets small { margin-left: 0.3rem; font-weight: 500; color: var(--muted); font-size: 0.72rem; }
 .markets strong { font-size: 0.88rem; font-variant-numeric: tabular-nums; }
 .markets li.missing { color: var(--muted); font-size: 0.85rem; }
+.games { margin: 0.45rem 0 0; padding: 0; list-style: none; }
+.games li { display: flex; gap: 0.8rem; padding: 0.5rem 0; border-top: 1px solid var(--line); }
+.games li:first-child { border-top: 0; }
+.games time { flex: none; font-size: 0.88rem; font-weight: 650; font-variant-numeric: tabular-nums; }
+.games b { font-size: 0.92rem; font-weight: 600; } .games small { margin-left: 0.3rem; color: var(--muted); font-size: 0.72rem; }
+.games span { display: block; font-size: 0.82rem; color: var(--soft); }
+.games + .tile-h { margin-top: 0.6rem; }
+.deals ul { margin: 0; padding: 0; list-style: none; }
+.deals li { padding: 0.8rem 0; border-top: 1px solid var(--line); }
+.deals li:first-child { border-top: 0; }
+.deals a { font-weight: 600; color: inherit; }
+.deals p { margin: 0.25rem 0 0; color: var(--soft); font-size: 0.92rem; }
+.deals .vote { margin-top: 0.45rem; }
 textarea, input { width: 100%; padding: 0.7rem; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 form > button, .login button { margin-top: 0.6rem; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .note { margin-top: 1.5rem; }
@@ -324,17 +346,38 @@ function markets(line: FeedLine | null) {
 </section>`;
 }
 
+/**
+ * The day's notable games (kickoff, teams, competition and Claude's reason), then last night's scores. Absent when it
+ * has none of them; a note when the Feed failed.
+ */
+function football(line: FeedLine | null | undefined) {
+  if (line === null) return `<section class="tile" aria-label="Football"><p class="tile-h">Football today</p><p class="tile-none">No fixtures this morning.</p></section>`;
+  const [picks, scores, missing] = [line?.picks ?? [], line?.scores ?? [], line?.missing ?? []];
+  if (!picks.length && !scores.length && !missing.length) return "";
+  const games = picks.map((p) =>
+    `<li><time>${esc(kickoffTime(p.kickoff))}</time><div><b>${esc(p.home)} – ${esc(p.away)}</b> <small>${esc(p.competition)}</small>${p.reason ? `<span>${esc(p.reason)}</span>` : ""}</div></li>`);
+  const results = scores.map((s) => `<li><div><b>${esc(scoreLine(s))}</b> <small>${esc(s.competition)}</small></div></li>`);
+  const yesterday = scores.length || missing.length
+    ? `<p class="tile-h">Yesterday</p>${results.length ? `<ul class="games">${results.join("")}</ul>` : ""}${missing.map((m) => `<p class="tile-none">${esc(m)}</p>`).join("")}`
+    : "";
+  return `<section class="tile" aria-label="Football">
+  ${picks.length ? `<p class="tile-h">Football today</p>\n  <ul class="games">${games.join("")}</ul>` : `<p class="tile-h">Football</p>`}
+  ${yesterday}
+</section>`;
+}
+
 /** The widgets, for a paper made since they came in; `now` is set when the paper is today's. */
 function widgets(lines: FeedLines, now: Date | null) {
   return `<div class="widgets">
 ${weatherBand(lines.weather, lines.roads, now)}
 ${electricity(lines.spot, now)}
 ${markets(lines.markets)}
+${football(lines.football)}
 </div>`;
 }
 
-const credits = (lines: FeedLines | null) => {
-  const all = lines ? Object.values(lines).flatMap((line) => line?.credits ?? []) : [];
+const credits = ({ lines, deals }: PaperView) => {
+  const all = [...(lines ? Object.values(lines).flatMap((line) => line?.credits ?? []) : []), ...(deals?.credits ?? [])];
   return all.length ? `Data: ${all.join(" · ")}` : "";
 };
 
@@ -352,6 +395,13 @@ function updateLine(item: PaperItem) {
   return `\n  <p class="update"><strong>Update</strong> to <a href="${esc(href)}">${esc(item.update.headline)}</a> (${esc(dateWithoutYear(date))})</p>`;
 }
 
+/** The owner's 👍/👎 on the item or Deal at `base`, with their standing vote pressed. */
+function voteForm(base: string, vote: Vote | undefined) {
+  const button = (value: Vote, label: string, emoji: string) =>
+    `<button name="vote" value="${value}" aria-label="${label}" aria-pressed="${vote === value}">${emoji}</button>`;
+  return `<form class="vote" method="post" action="${base}/vote">${button("up", "More like this", "👍")}${button("down", "Less like this", "👎")}</form>`;
+}
+
 /** The paper an item is drawn in: its saved id, if any, and what the owner sees. */
 type ItemContext = { paperId?: number; owner: OwnerView };
 
@@ -361,12 +411,7 @@ function article(item: PaperItem, n: number, ctx: ItemContext, showTopic: boolea
   const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/items/${position}`;
   // Links go through the app, which counts the owner's opens and redirects to the article.
   const href = base ? `${base}/open` : esc(item.url);
-  const vote = ctx.owner?.votes.get(position);
-  const button = (value: Vote, label: string, emoji: string) =>
-    `<button name="vote" value="${value}" aria-label="${label}" aria-pressed="${vote === value}">${emoji}</button>`;
-  const buttons = ctx.owner && base
-    ? `<form class="vote" method="post" action="${base}/vote">${button("up", "More like this", "👍")}${button("down", "Less like this", "👎")}</form>`
-    : "";
+  const buttons = ctx.owner && base ? voteForm(base, ctx.owner.votes.get(position)) : "";
   // The page is in English; Claude's text in another language is marked so, for hyphenation and screen readers.
   const lang = item.language === "en" ? "" : ` lang="${esc(item.language)}"`;
   return `<article id="item-${n}">
@@ -417,7 +462,36 @@ function sections(items: PaperItem[], ctx: ItemContext) {
   return [...groups.map((g) => `<section id="${g.id}"${g.style}><h2>${esc(g.name)} <span>${g.count}</span></h2>${g.html}</section>`)].join("\n");
 }
 
+/**
+ * The Deals widget at the foot of the paper, each Deal linking to its io-tech thread through the app, which counts the owner's opens.
+ * Absent when there are none; a note when the Feed failed.
+ */
+function dealsWidget(deals: PaperDeals | null | undefined, ctx: ItemContext) {
+  if (deals === null) return `<section class="deals" aria-label="Deals"><h2>Deals</h2><p class="tile-none">The deal forums couldn't be read this morning.</p></section>`;
+  if (!deals?.deals.length) return "";
+  const items = deals.deals.map((d, position) => {
+    const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/deals/${position}`;
+    const buttons = ctx.owner && base ? voteForm(base, ctx.owner.dealVotes.get(position)) : "";
+    return `<li id="deal-${position + 1}"><a href="${base ? `${base}/open` : esc(d.url)}" rel="noopener noreferrer">${esc(dealTitle(d))}</a>${d.why ? `<p>${esc(d.why)}</p>` : ""}${buttons}</li>`;
+  });
+  return `<section class="deals" aria-label="Deals"><h2>Deals</h2><ul>${items.join("")}</ul></section>`;
+}
+
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
+
+/** What the calendar says of the paper's date, for the line under it: the flag day, if it is one, and the name days. */
+function dayFacts(paper: PaperView) {
+  const flag = flagDay(paper.date);
+  return { flag, facts: [...(flag ? [`Flag day · ${flag}`] : []), ...(paper.nameDays?.length ? [`Nimipäivä: ${paper.nameDays.join(", ")}`] : [])] };
+}
+
+/** The football widget as the dry-run prints it: the games and scores, a note when the Feed failed, nothing when it has none. */
+const footballText = (line: FeedLine | null | undefined) =>
+  line === null ? ["Football: no fixtures this morning."] : line?.picks?.length || line?.scores?.length || line?.missing?.length ? [line.text] : [];
+
+/** The Deals as the dry-run prints them, after the items: a note when the Feed failed, nothing when there are none. */
+const dealsText = (deals: PaperDeals | null | undefined) =>
+  deals === null ? ["", "Deals: the deal forums couldn't be read this morning."] : deals?.deals.length ? ["", deals.text] : [];
 
 /** The paper as plain text, for the dry-run. */
 export function paperText(paper: PaperView) {
@@ -425,10 +499,13 @@ export function paperText(paper: PaperView) {
     `* ${i.headline} (${i.source})${i.update ? `\n  Update to: ${i.update.headline} (${i.update.id})` : ""}\n  ${i.summary}\n  Why it matters: ${i.whyItMatters}\n  ${i.url}`;
   const { mustKnow, byTopic } = grouped(paper.items);
   const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
+  const { facts } = dayFacts(paper);
   return [
     `Morning paper, ${longDate(paper.date)}`,
-    ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : [])] : []),
+    ...(facts.length ? [facts.join(" · ")] : []),
+    ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : []), ...footballText(paper.lines.football)] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
+    ...dealsText(paper.deals),
   ].join("\n");
 }
 
@@ -461,13 +538,14 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
   const thisWeek = owner?.thisWeek
     ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
     : "";
-  const flag = flagDay(paper.date);
-  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${flag ? `<p class="flag">${FLAG}Flag day · ${esc(flag)}</p>` : ""}</header>
+  const { flag, facts } = dayFacts(paper);
+  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${facts.length ? `<p class="day">${flag ? FLAG : ""}${esc(facts.join(" · "))}</p>` : ""}</header>
 ${"roads" in (paper.lines ?? {}) ? widgets(paper.lines!, paper.date === dayOf(now) ? now : null) : feedLines(paper.lines)}
 ${thisWeek}
 ${sections(paper.items, { paperId: paper.id, owner })}
+${dealsWidget(paper.deals, { paperId: paper.id, owner })}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
-<footer><p>${esc(credits(paper.lines))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);
+<footer><p>${esc(credits(paper))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);
 }
 
 const PROFILE_LINK = `\n<p><a href="/profile">Your Interest profile and how it changed</a></p>`;

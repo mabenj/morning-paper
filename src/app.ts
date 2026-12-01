@@ -1,10 +1,13 @@
 // The Morning paper: makes today's paper with the engine, keeps it in the store and serves it, and runs the jobs.
 import type { Database } from "bun:sqlite";
-import { createStore } from "./store";
+import { createStore, type FeedbackTarget } from "./store";
+import { nameDays } from "./namedays";
 import { paperText, renderArchive, renderLogin, renderPaper, renderProfile, type PaperView } from "./page";
-import { checkItems } from "./links";
+import { checkDeals, checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, storyId, type RecentStory } from "./prompt";
 import { readFeeds } from "./feeds";
+import { choosePicks, footballLine, lastNight, readFixtures } from "./football";
+import { paperDeals, readDealThreads } from "./deals";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
 
@@ -53,6 +56,9 @@ export type PaperItem = Omit<Item, "updateOf"> & { update: { id: string; headlin
 /** The login check warns this many days before the token's year runs out. */
 const WARN_DAYS = 10;
 
+/** The prompt names the Deals of this many days' papers; older ones are long gone from the deals Feed's threads. */
+const SHOWN_DEALS_DAYS = 30;
+
 /** Fewer items than this, after the link check, is no paper: a slow day still has four stories worth reading. */
 const MIN_ITEMS = 4;
 
@@ -82,6 +88,8 @@ export type AppDeps = {
   login: StartLogin;
   /** Where the login page keeps the token the engine runs with. */
   tokenFile: string;
+  /** The name-day table, a JSON file the owner keeps out of the repo. */
+  nameDaysFile: string;
 };
 
 /** After a form post: a page load gets sent back to the page, the page's own script just gets an answer. */
@@ -99,6 +107,10 @@ export function createApp(deps: AppDeps) {
   const loginLink = `${deps.baseUrl?.replace(/\/+$/, "") ?? ""}/claude-login`;
   const login = createLogin({ start: deps.login, tokenFile: deps.tokenFile, now: deps.now });
   if (deps.seedProfile?.trim() && !profile()) setProfile({ kind: "seed", who: null, reason: null, text: deps.seedProfile });
+
+  /** The paper with its date's name days: those kept with it, or for a paper made before they were kept, the table's. */
+  const withNameDays = <P extends PaperView>(paper: P | null) =>
+    paper && (paper.nameDays ? paper : { ...paper, nameDays: nameDays(deps.nameDaysFile, paper.date) });
 
   /** The reason of the weekly revision a Monday paper opens with: the latest one in the week before the paper was made. */
   function weeksRevisionReason(paper: PaperView) {
@@ -142,9 +154,28 @@ export function createApp(deps: AppDeps) {
     if (!text) throw new PaperFailed("No Interest profile: set a seed profile file for the first run.");
     const recent = recentStories(now);
     const notes = store.unappliedNotes();
-    const prompt = paperPrompt({ now, profile: text, recent, notes: notes.map((note) => note.text) });
+    // Claude picks the day's games from the football Feed, so it's read before the Run.
+    // The paper before is yesterday's: after a day without one there are no scores.
+    const yesterdaysPaper = store.paperOn(dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)));
+    const footballProblems: string[] = [];
+    const football = await readFixtures(deps.feeds, now, footballProblems, { results: yesterdaysPaper !== null }).catch((error: Error) => {
+      footballProblems.push(`Football failed (${error.message})`);
+      return null;
+    });
+    // Claude picks Deals from the deals Feed's threads, so they're read before the Run too.
+    const dealProblems: string[] = [];
+    const dealThreads = await readDealThreads(deps.feeds, now, dealProblems).catch((error: Error) => {
+      dealProblems.push(`Deals failed (io-tech: ${error.message})`);
+      return null;
+    });
+    const shown = store.shownDeals(dayOf(now));
+    const shownSince = dayOf(new Date(now.getTime() - SHOWN_DEALS_DAYS * DAY_MS));
+    const prompt = paperPrompt({
+      now, profile: text, recent, notes: notes.map((note) => note.text), fixtures: football?.fixtures ?? null, dealThreads,
+      shownDeals: shown.filter(({ date }) => date >= shownSince),
+    });
     const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
-    for (const problem of feeds.problems) deps.print(problem);
+    for (const problem of [...feeds.problems, ...footballProblems, ...dealProblems]) deps.print(problem);
     if (!run.ok && run.loginRejected) throw new LoginNeeded(rejected(run));
     if (!run.ok) throw new PaperFailed(`the engine failed: ${run.error}`);
     const { kept, dropped } = checkItems(run);
@@ -158,7 +189,15 @@ export function createApp(deps: AppDeps) {
       if (updateOf && !earlier) deps.print(`Not an Update: ${item.headline} names ${updateOf}, which no recent paper has.`);
       return { ...item, update: earlier ? { id: earlier.id, headline: earlier.headline } : null };
     });
-    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines: feeds.lines, items };
+    const picked = football && choosePicks((run.output as { picks?: unknown } | null)?.picks, football);
+    for (const pick of picked?.ignored ?? []) deps.print(`Not a fixture: pick ${pick} isn't among today's games.`);
+    const scores = football && yesterdaysPaper ? lastNight(yesterdaysPaper.lines?.football?.picks ?? [], football) : undefined;
+    const checkedDeals = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
+    for (const { deal, reason } of checkedDeals?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
+    const lines = { ...feeds.lines, football: picked && footballLine(picked.picks, scores) };
+    const deals = checkedDeals && paperDeals(checkedDeals.kept);
+    const date = dayOf(now);
+    const paper = { date, madeAt: now.toISOString(), costUsd: run.costUsd, nameDays: nameDays(deps.nameDaysFile, date), lines, deals, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 
@@ -169,6 +208,11 @@ export function createApp(deps: AppDeps) {
       store.paperOn(date)!.items.map((item, i) => ({ id: storyId(date, i + 1), headline: item.headline, source: item.source })),
     );
   }
+
+  /** The item or Deal a Feedback path names, by its place in the paper; null when the paper has none there. */
+  const linkAt = (what: string, paperId: number, position: number) =>
+    what === "items" ? store.storedItem(paperId, position) : store.storedDeal(paperId, position);
+  const feedbackTarget = (what: string, position: number): FeedbackTarget => (what === "items" ? { item: position } : { deal: position });
 
   /** The page a paper is read on: today's at /, any other in the archive. */
   const pageOf = (date: string) => (date === dayOf(deps.now()) ? "/" : `/archive/${date}`);
@@ -204,7 +248,7 @@ export function createApp(deps: AppDeps) {
       const isOwner = deps.owner !== null && user === deps.owner;
       const ownerOnly = new Response("Only the owner can change Claude's login.", { status: 403 });
       const ownerView = (paper: (PaperView & { id: number }) | null) =>
-        isOwner && paper ? { votes: store.votes(paper.id), notes: store.notesOn(paper.id), thisWeek: weeksRevisionReason(paper) } : null;
+        isOwner && paper ? { votes: store.votes(paper.id), dealVotes: store.votes(paper.id, "deals"), notes: store.notesOn(paper.id), thisWeek: weeksRevisionReason(paper) } : null;
 
       if (request.method === "POST") {
         // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
@@ -224,18 +268,18 @@ export function createApp(deps: AppDeps) {
           return new Response(null, { status: 303, headers: { location: "/claude-login" } });
         }
 
-        const vote = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/vote$/);
+        const vote = pathname.match(/^\/papers\/(\d+)\/(items|deals)\/(\d+)\/vote$/);
         if (vote) {
-          const [paperId, position] = [Number(vote[1]), Number(vote[2])];
+          const [paperId, position] = [Number(vote[1]), Number(vote[3])];
           const paper = store.storedPaper(paperId);
           if (!isOwner) return notOwnersFeedback;
-          if (!paper || !store.storedItem(paperId, position)) return notFound;
+          if (!paper || !linkAt(vote[2]!, paperId, position)) return notFound;
           const form = await formOf(request);
           if (!form) return notAForm;
           const value = form.get("vote");
           if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
-          store.record(value, paperId, position, user!);
-          return afterPost(request, `${pageOf(paper.date)}#item-${position + 1}`);
+          store.record(value, paperId, feedbackTarget(vote[2]!, position), user!);
+          return afterPost(request, `${pageOf(paper.date)}#${vote[2] === "items" ? "item" : "deal"}-${position + 1}`);
         }
 
         if (pathname === "/profile") {
@@ -274,19 +318,19 @@ export function createApp(deps: AppDeps) {
         return response;
       }
 
-      const open = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/open$/);
+      const open = pathname.match(/^\/papers\/(\d+)\/(items|deals)\/(\d+)\/open$/);
       if (open) {
-        const [paperId, position] = [Number(open[1]), Number(open[2])];
-        const item = store.storedItem(paperId, position);
-        if (!item) return notFound;
-        if (isOwner) store.record("open", paperId, position, user!);
-        return new Response(null, { status: 302, headers: { location: item.url, "referrer-policy": "no-referrer" } });
+        const [paperId, position] = [Number(open[1]), Number(open[3])];
+        const linked = linkAt(open[2]!, paperId, position);
+        if (!linked) return notFound;
+        if (isOwner) store.record("open", paperId, feedbackTarget(open[2]!, position), user!);
+        return new Response(null, { status: 302, headers: { location: linked.url, "referrer-policy": "no-referrer" } });
       }
 
       if (pathname === "/") {
         const today = dayOf(deps.now());
         const paper = store.paperOn(today);
-        return html(renderPaper(paper, store.latestBefore(today), ownerView(paper), deps.now()));
+        return html(renderPaper(withNameDays(paper), store.latestBefore(today), ownerView(paper), deps.now()));
       }
       if (pathname === "/profile") {
         if (!isOwner) return new Response("Only the owner sees the Interest profile.", { status: 403 });
@@ -297,7 +341,7 @@ export function createApp(deps: AppDeps) {
       }
       const date = pathname.match(/^\/archive\/(\d{4}-\d{2}-\d{2})$/)?.[1];
       const paper = date ? store.paperOn(date) : null;
-      return paper ? html(renderPaper(paper, null, ownerView(paper), deps.now())) : notFound;
+      return paper ? html(renderPaper(withNameDays(paper), null, ownerView(paper), deps.now())) : notFound;
     },
 
     /** Every Feedback event, oldest first, with the item it was about; `since` (an ISO timestamp) leaves out older ones. */

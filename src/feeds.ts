@@ -1,9 +1,10 @@
-// The data feeds behind the paper's Feed lines: weather, spot price and the Markets strip.
+// The data feeds behind the paper's Feed lines: weather, spot price and the Markets strip, and the helpers every Feed reads with.
 // Figures go from the source's response to the line unchanged, apart from rounding for display,
 // and never pass through Claude. Each feed tries its primary source, then its backup.
 import type { Feeds, Place } from "./app";
 import { dateWithoutYear, dayOf, shortDate } from "./dates";
 import { daylight, type Daylight } from "./sun";
+import type { Pick, Score } from "./football";
 
 /** A Feed line in short, for the paper's row of figures: a label, the figure, a line or two under it, and which way it went. */
 export type Brief = { label: string; figure: string; under: string[]; trend?: "up" | "down" };
@@ -26,9 +27,31 @@ export type RoadState = { level: 0 | 1 | 2; from: number | null; surface: string
 export type FeedLine = {
   text: string; credits: string[]; brief?: Brief;
   day?: WeatherDay; slots?: PriceSlot[]; figures?: MarketFigure[]; missing?: string[]; state?: RoadState;
+  /** The football widget's games: Fixtures from the Feed that Claude picked, and the final scores of the paper before's picks. */
+  picks?: Pick[]; scores?: Score[];
 };
-/** The Feed lines; null is a Feed that failed. Papers made before the widgets have no `roads`. */
-export type FeedLines = { weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null; roads?: FeedLine | null };
+/**
+ * The Feed lines; null is a Feed that failed. Papers made before the widgets have no `roads`, and before football no
+ * `football`.
+ */
+export type FeedLines = {
+  weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null; roads?: FeedLine | null; football?: FeedLine | null;
+};
+
+/** Why a read failed, from what it threw. */
+export const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** Reads all of `requests` at once: `answers` of those read, `failed` with why for the others, and `none` when every one failed. */
+export async function readAll<R, T>(requests: R[], read: (request: R) => Promise<T>) {
+  const results = await Promise.allSettled(requests.map(read));
+  const answers: { request: R; answer: T }[] = [];
+  const failed: { request: R; why: string }[] = [];
+  results.forEach((result, i) => {
+    if (result.status === "fulfilled") answers.push({ request: requests[i]!, answer: result.value });
+    else failed.push({ request: requests[i]!, why: errorText(result.reason) });
+  });
+  return { answers, failed, none: failed.length === requests.length };
+}
 
 /** A source that fails throws; the message says why. `credit` is how the paper credits it. */
 type Source<T> = { name: string; credit: string; read: () => Promise<T> };
@@ -39,7 +62,7 @@ async function firstOf<T>(sources: Source<T>[], problems: string[], feed: string
     try {
       return { value: await source.read(), credit: source.credit };
     } catch (error) {
-      why.push(`${source.name}: ${error instanceof Error ? error.message : String(error)}`);
+      why.push(`${source.name}: ${errorText(error)}`);
     }
   }
   problems.push(`${feed} failed (${why.join("; ")})`);

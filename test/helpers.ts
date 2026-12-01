@@ -116,6 +116,12 @@ const FEED_RECORDINGS: Record<string, string> = {
   "quote.cnbc.com": "cnbc-quotes.json",
   "data-api.ecb.europa.eu": "ecb-eurusd.csv",
   "tie.digitraffic.fi": "digitraffic-forecasts.json",
+  // Veikkausliiga's whole 2026 season, trimmed to the last round's games of 8.11.2026.
+  "www.fotmob.com": "fotmob-veikkausliiga.json",
+  // Every league's scoreboard, any day: the German Cup's games of 1.12.2026.
+  "site.api.espn.com": "espn-scoreboard-scheduled.json",
+  // Every deal forum's RSS: io-tech's tech deals forum as it was at 10:31 in Helsinki on 1.12.2026.
+  "bbs.io-tech.fi": "iotech-tekniikka.rss",
 };
 
 /** The morning the feed recordings are for: 06:40 in Helsinki on Sunday 29.11.2026. */
@@ -143,6 +149,9 @@ export function recordedFeeds(options: { down?: string[]; answers?: Record<strin
   return { feeds, requested };
 }
 
+/** Made-up name days for a few dates: the real list is under catalogue protection and stays out of the repo. */
+export const NAME_DAYS = new URL("./fixtures/namedays.json", import.meta.url).pathname;
+
 /** Sign-in names: the owner, whose Feedback counts, and another Household member. */
 export const OWNER = "alex";
 export const PARTNER = "sam";
@@ -150,7 +159,7 @@ export const PARTNER = "sam";
 export function build(
   options: {
     engine?: Engine; feeds?: Feeds; now?: Date | (() => Date); seed?: string | null; db?: Database; owner?: string | null;
-    baseUrl?: string | null; login?: StartLogin; tokenFile?: string;
+    baseUrl?: string | null; login?: StartLogin; tokenFile?: string; nameDaysFile?: string;
   } = {},
 ) {
   const lines: string[] = [];
@@ -162,6 +171,7 @@ export function build(
     now: typeof now === "function" ? now : () => now ?? MORNING,
     login: options.login ?? fakeSetupToken().start,
     tokenFile: options.tokenFile ?? freshTokenFile(),
+    nameDaysFile: options.nameDaysFile ?? NAME_DAYS,
     seedProfile: options.seed === undefined ? SEED : options.seed,
     owner: options.owner === undefined ? OWNER : options.owner,
     baseUrl: options.baseUrl === undefined ? "https://news.example" : options.baseUrl,
