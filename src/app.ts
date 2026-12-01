@@ -6,7 +6,7 @@ import { paperText, renderArchive, renderLogin, renderPaper, renderProfile, type
 import { checkDeals, checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, storyId, type RecentStory } from "./prompt";
 import { readFeeds } from "./feeds";
-import { choosePicks, footballLine, readFixtures } from "./football";
+import { choosePicks, footballLine, lastNight, readFixtures } from "./football";
 import { dealsLine, readDealThreads, type ShownDeal } from "./deals";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
@@ -154,8 +154,10 @@ export function createApp(deps: AppDeps) {
     const recent = recentStories(now);
     const notes = store.unappliedNotes();
     // Claude picks the day's games from the football Feed, so it's read before the Run.
+    // The paper before is yesterday's: after a day without one there are no scores.
+    const before = store.paperOn(dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)));
     const footballProblems: string[] = [];
-    const football = await readFixtures(deps.feeds, now, footballProblems).catch((error: Error) => {
+    const football = await readFixtures(deps.feeds, now, footballProblems, { results: before !== null }).catch((error: Error) => {
       footballProblems.push(`Football failed (ESPN: ${error.message})`);
       return null;
     });
@@ -188,9 +190,10 @@ export function createApp(deps: AppDeps) {
     });
     const chosen = football && choosePicks((run.output as { picks?: unknown } | null)?.picks, football);
     for (const pick of chosen?.ignored ?? []) deps.print(`Not a fixture: pick ${pick} isn't among today's games.`);
+    const scores = football && before ? lastNight(before.lines?.football?.picks ?? [], football) : undefined;
     const deals = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
     for (const { deal, reason } of deals?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
-    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks), deals: deals && dealsLine(deals.kept) };
+    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks, scores), deals: deals && dealsLine(deals.kept) };
     const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
