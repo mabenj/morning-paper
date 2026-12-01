@@ -69,12 +69,18 @@ test("Finland's men's game shows even when Claude leaves it out, without a reaso
   expect(text).not.toContain("England");
 });
 
-test("Finland's women's game is shown only when Claude picks it", async () => {
-  const left = await paperPicking([], { espn: scoreboard("finland-women") });
-  expect(left.text).not.toContain("Finland");
+test("women's games are left out: Claude never sees them, and a pick of one is not shown", async () => {
+  const WOMENS = ["fifa.wwc", "fifa.wworldq.uefa", "uefa.weuro", "uefa.w.nations", "fifa.friendly.w"];
+  const { feeds } = recordedFeeds();
+  const womenOnly: typeof feeds.get = async (url) =>
+    new URL(url).hostname !== ESPN ? feeds.get(url)
+      : new Response(WOMENS.some((slug) => url.includes(`/${slug}/`)) ? scoreboard("finland-women") : JSON.stringify({ leagues: [], events: [] }));
+  const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "401916359", reason: "Play-off for the World Cup, 1st leg" }] })));
+  const { app } = build({ engine, feeds: { ...feeds, get: womenOnly }, now: CUP_DAY });
+  expect(await app.job("make-paper")).toBe(0);
 
-  const picked = await paperPicking([{ id: "401916359", reason: "Play-off for the World Cup, 1st leg" }], { espn: scoreboard("finland-women") });
-  expect(picked.text).toContain("18:30 Finland – Italy FIFA Women's World Cup Qualifying - UEFA Play-off for the World Cup, 1st leg");
+  expect(requests[0]!.prompt).not.toContain("Finland v Italy");
+  expect(plain((await page(app)).html)).not.toContain("Finland – Italy");
 });
 
 test("a game in the early hours of the Finnish day shows, though ESPN files it under the day before", async () => {
