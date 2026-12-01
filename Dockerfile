@@ -13,8 +13,11 @@ RUN apt-get update \
 WORKDIR /app
 COPY package.json ./
 COPY src ./src
+COPY certs ./certs
 
+# veikkausliiga.com leaves its intermediate out of the TLS chain; trust it besides the usual roots (see README).
 ENV DISABLE_AUTOUPDATER=1 \
+    NODE_EXTRA_CA_CERTS=/app/certs/zerossl-ecc-dv-ssl-ca-2.pem \
     PORT=8080 \
     MORNING_PAPER_DB=/data/morning-paper.sqlite \
     MORNING_PAPER_SEED=/data/seed-profile.txt \

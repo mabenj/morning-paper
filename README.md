@@ -159,3 +159,11 @@ docker build -t morning-paper .
 docker run --rm -v "$PWD/data:/data" -e TZ=Europe/Paris -p 127.0.0.1:8080:8080 morning-paper
 docker run --rm -v "$PWD/data:/data" -e TZ=Europe/Paris morning-paper bun src/main.ts make-paper
 ```
+
+veikkausliiga.com sends its certificate without the intermediate that signed it, ZeroSSL ECC DV SSL CA 2. Browsers fetch the missing intermediate themselves, but Bun doesn't, so the fetch fails with `UNABLE_TO_VERIFY_LEAF_SIGNATURE`. The repo keeps that public intermediate in `certs/zerossl-ecc-dv-ssl-ca-2.pem`, converted to PEM from `http://crt.sectigo.com/ZeroSSLECCDVSSLCA2.crt`, the address the site's certificate names (SHA-256 `BE:C8:4F:CE:0D:AA:42:3F:3B:3E:ED:38:EA:48:06:6C:C5:61:8F:52:44:AD:65:CD:9F:86:24:A8:13:FA:4C:3D`, valid until 2035). The image sets `NODE_EXTRA_CA_CERTS` to it, so Bun trusts it besides its usual roots and still verifies every certificate. Outside Docker, set the same variable, or Veikkausliiga fails while the rest of the paper is made:
+
+```sh
+NODE_EXTRA_CA_CERTS=certs/zerossl-ecc-dv-ssl-ca-2.pem bun src/main.ts make-paper
+```
+
+If the site starts sending its full chain or moves to another CA, the extra certificate does no harm.
