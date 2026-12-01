@@ -26,11 +26,11 @@ The words this app uses for what it does. Code, tests and docs use these terms w
 
 **Archive**: the earlier Papers, listed by date. Each opens as it was.
 
-**Feedback**: what the reader tells the paper: 👍 or 👎 on an Item, the links they open, and Notes. Only the owner's Feedback counts.
+**Feedback**: what the reader tells the paper: 👍 or 👎 on an Item or a Deal, the Item and Deal links they open, and Notes. Only the owner's Feedback counts.
 
 **Note**: free text the owner leaves on a Paper to steer the next ones ("more local news, less funding rounds").
 
-**Revision**: the weekly change Claude makes to the Interest profile from the week's Feedback, Must-know aside, with a short reason. Monday's Paper opens with that reason as "Your profile this week".
+**Revision**: the weekly change Claude makes to the Interest profile from the week's Feedback, Must-know aside, with a short reason. Feedback on Deals teaches the profile what deals the reader values, apart from the Topics. Monday's Paper opens with that reason as "Your profile this week".
 
 **Profile log**: every change to the Interest profile: the seed import, each Revision and each edit by the owner, with who made it and why.
 

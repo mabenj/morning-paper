@@ -145,6 +145,7 @@ article details > p { font-family: var(--serif); font-size: 1.06rem; line-height
 .deals li:first-child { border-top: 0; }
 .deals a { font-weight: 600; color: inherit; }
 .deals p { margin: 0.25rem 0 0; color: var(--soft); font-size: 0.92rem; }
+.deals .vote { margin-top: 0.45rem; }
 textarea, input { width: 100%; padding: 0.7rem; font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
 form > button, .login button { margin-top: 0.6rem; min-height: 2.6rem; padding: 0 1.2rem; border: 0; border-radius: 999px; background: var(--ink); color: var(--bg); font-weight: 600; }
 .note { margin-top: 1.5rem; }
