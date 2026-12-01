@@ -62,7 +62,7 @@ type Game = { fixture: Fixture; off: boolean; finland: boolean; ended: { goals: 
 const OFF = new Set(["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_ABANDONED"]);
 
 /** `YYYYMMDD`, as ESPN's `dates` takes it. */
-const compact = (day: Date) => dayOf(day).replaceAll("-", "");
+const espnDate = (day: Date) => dayOf(day).replaceAll("-", "");
 
 /**
  * The games on each league's ESPN scoreboard for `days`. `unread` are the leagues of which a day before `today` failed;
@@ -136,9 +136,9 @@ export async function readFixtures(feeds: Feeds, now: Date, problems: string[], 
   const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
   const [today, yesterday] = [dayOf(now), dayOf(day(-1))];
   // ESPN's days are US Eastern days, so the early hours of a Finnish day are on the scoreboard of the day before.
-  const days = [...(withResults ? [day(-2)] : []), day(-1), now].map(compact);
+  const days = [...(withResults ? [day(-2)] : []), day(-1), now].map(espnDate);
   const [espn, fotmob] = await Promise.all([
-    espnGames(feeds, days, compact(now), problems),
+    espnGames(feeds, days, espnDate(now), problems),
     fotmobGames(feeds).then((games) => ({ games, error: null }), (error) => ({ games: [], error: errorText(error) })),
   ]);
   if (espn.error && fotmob.error) throw new Error(`ESPN: ${espn.error}; FotMob: ${fotmob.error}`);

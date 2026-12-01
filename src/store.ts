@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import type { Item } from "./app";
 import type { FeedLines } from "./feeds";
-import type { Deal, PaperDeals } from "./deals";
+import type { Deal, PaperDeals, ShownDeal } from "./deals";
 import type { PaperView } from "./page";
 
 /** Votes are kept as events: an item's latest vote is the one that stands. */
@@ -201,6 +201,22 @@ export function createStore(db: Database, now: () => Date) {
     paperDatesBetween(from: string, before: string) {
       return (db.query("SELECT DISTINCT date FROM papers WHERE date >= ? AND date < ? ORDER BY date DESC").all(from, before) as { date: string }[])
         .map((row) => row.date);
+    },
+
+    /**
+     * Every Deal the papers before `date` showed, with its paper's date, newest paper first. A day's paper is its last
+     * one, as on the page. Only the papers with Deals are read, and only their Deals.
+     */
+    shownDeals(before: string): ShownDeal[] {
+      const rows = db
+        .query(
+          `SELECT p.date, json_extract(l.json, '$.deals.deals') AS deals
+           FROM papers p JOIN feed_lines l ON l.paper_id = p.id
+           WHERE p.date < ? AND json_array_length(l.json, '$.deals.deals') > 0 AND p.id IN (SELECT MAX(id) FROM papers GROUP BY date)
+           ORDER BY p.date DESC`,
+        )
+        .all(before) as { date: string; deals: string }[];
+      return rows.flatMap(({ date, deals }) => (JSON.parse(deals) as Deal[]).map((deal) => ({ date, deal })));
     },
 
     /** The latest date before `date` that has a paper. */

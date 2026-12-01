@@ -7,7 +7,7 @@ import { checkDeals, checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, storyId, type RecentStory } from "./prompt";
 import { readFeeds } from "./feeds";
 import { choosePicks, footballLine, lastNight, readFixtures } from "./football";
-import { paperDeals, readDealThreads, type ShownDeal } from "./deals";
+import { paperDeals, readDealThreads } from "./deals";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
 
@@ -156,9 +156,9 @@ export function createApp(deps: AppDeps) {
     const notes = store.unappliedNotes();
     // Claude picks the day's games from the football Feed, so it's read before the Run.
     // The paper before is yesterday's: after a day without one there are no scores.
-    const before = store.paperOn(dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)));
+    const yesterdaysPaper = store.paperOn(dayOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1)));
     const footballProblems: string[] = [];
-    const football = await readFixtures(deps.feeds, now, footballProblems, { results: before !== null }).catch((error: Error) => {
+    const football = await readFixtures(deps.feeds, now, footballProblems, { results: yesterdaysPaper !== null }).catch((error: Error) => {
       footballProblems.push(`Football failed (${error.message})`);
       return null;
     });
@@ -168,11 +168,11 @@ export function createApp(deps: AppDeps) {
       dealProblems.push(`Deals failed (io-tech: ${error.message})`);
       return null;
     });
-    const shown = shownDeals(now);
-    const lately = dayOf(new Date(now.getTime() - SHOWN_DEALS_DAYS * DAY_MS));
+    const shown = store.shownDeals(dayOf(now));
+    const shownSince = dayOf(new Date(now.getTime() - SHOWN_DEALS_DAYS * DAY_MS));
     const prompt = paperPrompt({
       now, profile: text, recent, notes: notes.map((note) => note.text), fixtures: football?.fixtures ?? null, dealThreads,
-      shownDeals: shown.filter(({ date }) => date >= lately),
+      shownDeals: shown.filter(({ date }) => date >= shownSince),
     });
     const [run, feeds] = await Promise.all([deps.engine.run({ prompt, schema: ITEM_SCHEMA }), readFeeds(deps.feeds, now)]);
     for (const problem of [...feeds.problems, ...footballProblems, ...dealProblems]) deps.print(problem);
@@ -189,13 +189,13 @@ export function createApp(deps: AppDeps) {
       if (updateOf && !earlier) deps.print(`Not an Update: ${item.headline} names ${updateOf}, which no recent paper has.`);
       return { ...item, update: earlier ? { id: earlier.id, headline: earlier.headline } : null };
     });
-    const chosen = football && choosePicks((run.output as { picks?: unknown } | null)?.picks, football);
-    for (const pick of chosen?.ignored ?? []) deps.print(`Not a fixture: pick ${pick} isn't among today's games.`);
-    const scores = football && before ? lastNight(before.lines?.football?.picks ?? [], football) : undefined;
-    const checked = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
-    for (const { deal, reason } of checked?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
-    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks, scores) };
-    const deals = checked && paperDeals(checked.kept);
+    const picked = football && choosePicks((run.output as { picks?: unknown } | null)?.picks, football);
+    for (const pick of picked?.ignored ?? []) deps.print(`Not a fixture: pick ${pick} isn't among today's games.`);
+    const scores = football && yesterdaysPaper ? lastNight(yesterdaysPaper.lines?.football?.picks ?? [], football) : undefined;
+    const checkedDeals = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
+    for (const { deal, reason } of checkedDeals?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
+    const lines = { ...feeds.lines, football: picked && footballLine(picked.picks, scores) };
+    const deals = checkedDeals && paperDeals(checkedDeals.kept);
     const date = dayOf(now);
     const paper = { date, madeAt: now.toISOString(), costUsd: run.costUsd, nameDays: nameDays(deps.nameDaysFile, date), lines, deals, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
@@ -209,17 +209,10 @@ export function createApp(deps: AppDeps) {
     );
   }
 
-  /** Every Deal the papers before `now`'s day showed, newest paper first. */
-  function shownDeals(now: Date): ShownDeal[] {
-    return store.paperDatesBetween("", dayOf(now)).flatMap((date) =>
-      (store.paperOn(date)!.deals?.deals ?? []).map((deal) => ({ date, deal })),
-    );
-  }
-
   /** The item or Deal a Feedback path names, by its place in the paper; null when the paper has none there. */
-  const stored = (what: string, paperId: number, position: number) =>
+  const linkAt = (what: string, paperId: number, position: number) =>
     what === "items" ? store.storedItem(paperId, position) : store.storedDeal(paperId, position);
-  const target = (what: string, position: number): FeedbackTarget => (what === "items" ? { item: position } : { deal: position });
+  const feedbackTarget = (what: string, position: number): FeedbackTarget => (what === "items" ? { item: position } : { deal: position });
 
   /** The page a paper is read on: today's at /, any other in the archive. */
   const pageOf = (date: string) => (date === dayOf(deps.now()) ? "/" : `/archive/${date}`);
@@ -280,12 +273,12 @@ export function createApp(deps: AppDeps) {
           const [paperId, position] = [Number(vote[1]), Number(vote[3])];
           const paper = store.storedPaper(paperId);
           if (!isOwner) return notOwnersFeedback;
-          if (!paper || !stored(vote[2]!, paperId, position)) return notFound;
+          if (!paper || !linkAt(vote[2]!, paperId, position)) return notFound;
           const form = await formOf(request);
           if (!form) return notAForm;
           const value = form.get("vote");
           if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
-          store.record(value, paperId, target(vote[2]!, position), user!);
+          store.record(value, paperId, feedbackTarget(vote[2]!, position), user!);
           return afterPost(request, `${pageOf(paper.date)}#${vote[2] === "items" ? "item" : "deal"}-${position + 1}`);
         }
 
@@ -328,9 +321,9 @@ export function createApp(deps: AppDeps) {
       const open = pathname.match(/^\/papers\/(\d+)\/(items|deals)\/(\d+)\/open$/);
       if (open) {
         const [paperId, position] = [Number(open[1]), Number(open[3])];
-        const linked = stored(open[2]!, paperId, position);
+        const linked = linkAt(open[2]!, paperId, position);
         if (!linked) return notFound;
-        if (isOwner) store.record("open", paperId, target(open[2]!, position), user!);
+        if (isOwner) store.record("open", paperId, feedbackTarget(open[2]!, position), user!);
         return new Response(null, { status: 302, headers: { location: linked.url, "referrer-policy": "no-referrer" } });
       }
 

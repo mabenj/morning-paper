@@ -479,10 +479,10 @@ function dealsWidget(deals: PaperDeals | null | undefined, ctx: ItemContext) {
 
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
-/** What the calendar says of the paper's date, for the line under it: the flag day and the name days. */
+/** What the calendar says of the paper's date, for the line under it: the flag day, if it is one, and the name days. */
 function dayFacts(paper: PaperView) {
   const flag = flagDay(paper.date);
-  return [...(flag ? [`Flag day · ${flag}`] : []), ...(paper.nameDays?.length ? [`Nimipäivä: ${paper.nameDays.join(", ")}`] : [])];
+  return { flag, facts: [...(flag ? [`Flag day · ${flag}`] : []), ...(paper.nameDays?.length ? [`Nimipäivä: ${paper.nameDays.join(", ")}`] : [])] };
 }
 
 /** The football widget as the dry-run prints it: the games and scores, a note when the Feed failed, nothing when it has none. */
@@ -499,7 +499,7 @@ export function paperText(paper: PaperView) {
     `* ${i.headline} (${i.source})${i.update ? `\n  Update to: ${i.update.headline} (${i.update.id})` : ""}\n  ${i.summary}\n  Why it matters: ${i.whyItMatters}\n  ${i.url}`;
   const { mustKnow, byTopic } = grouped(paper.items);
   const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
-  const facts = dayFacts(paper);
+  const { facts } = dayFacts(paper);
   return [
     `Morning paper, ${longDate(paper.date)}`,
     ...(facts.length ? [facts.join(" · ")] : []),
@@ -538,8 +538,8 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
   const thisWeek = owner?.thisWeek
     ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
     : "";
-  const facts = dayFacts(paper);
-  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${facts.length ? `<p class="day">${flagDay(paper.date) ? FLAG : ""}${esc(facts.join(" · "))}</p>` : ""}</header>
+  const { flag, facts } = dayFacts(paper);
+  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${facts.length ? `<p class="day">${flag ? FLAG : ""}${esc(facts.join(" · "))}</p>` : ""}</header>
 ${"roads" in (paper.lines ?? {}) ? widgets(paper.lines!, paper.date === dayOf(now) ? now : null) : feedLines(paper.lines)}
 ${thisWeek}
 ${sections(paper.items, { paperId: paper.id, owner })}
