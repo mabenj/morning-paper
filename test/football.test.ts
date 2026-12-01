@@ -438,6 +438,29 @@ test("a Veikkausliiga score counts as final only once 2 h 15 min have passed sin
   expect((await nightAfter("2026-11-08T23:20:00Z")).text).toContain("Yesterday HJK 3–3 AC Oulu Veikkausliiga");
 });
 
+test("a Veikkausliiga game with no kickoff time yet is left out, and the rest of the round is still there", async () => {
+  const untimed = liigaPageWith("4353569", (row) => row.replace(/(<td class="desktop-only align-center">)\s*\d{1,2}:\d{2}\s*(<\/td>)/, "$1$2"));
+  const { engine, requests } = fakeEngine();
+  const { app, output } = build({ engine, feeds: liigaAnswers(untimed), now: LEAGUE_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(requests[0]!.prompt).toContain("[veikkausliiga-4353558] 15:00 HJK v AC Oulu (Veikkausliiga)");
+  expect(requests[0]!.prompt).not.toContain("KuPS v FC Inter");
+  expect(output()).not.toContain("Veikkausliiga failed");
+});
+
+test("before the season's match list is published, there are no Veikkausliiga games and nothing failed", async () => {
+  const { feeds } = recordedFeeds({ answers: { [ESPN]: scoreboard("scheduled") } });
+  const unpublished: typeof feeds.get = async (url) =>
+    new URL(url).hostname === VEIKKAUSLIIGA ? new Response("Not found", { status: 404 }) : feeds.get(url);
+  const { engine, requests } = fakeEngine();
+  const { app, output } = build({ engine, feeds: { ...feeds, get: unpublished }, now: new Date("2027-01-05T04:40:00Z") });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(requests[0]!.prompt).not.toContain("(Veikkausliiga)");
+  expect(output()).not.toContain("Veikkausliiga failed");
+});
+
 test("a match list that doesn't read as expected is a Veikkausliiga failure saying why, and ESPN's games are still there", async () => {
   const changed = {
     "<html><body><p>Huoltokatko</p></body></html>": "the match list has no games table",

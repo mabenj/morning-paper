@@ -125,19 +125,23 @@ const HELSINKI = new Intl.DateTimeFormat("en-GB", {
 async function veikkausliigaGames(feeds: Feeds, now: Date): Promise<Game[]> {
   const season = dayOf(now).slice(0, 4);
   const response = await feeds.get(`https://www.veikkausliiga.com/tilastot/${season}/veikkausliiga/ottelut/?group=0`);
+  // The season's page is a 404 until its match list is published, which is no failure: there are no games yet.
+  if (response.status === 404) return [];
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const table = (await response.text()).match(/<table[^>]*id="games"[^>]*>([\s\S]*?)<\/table>/)?.[1];
   if (!table) throw new Error("the match list has no games table");
   const rows = [...table.matchAll(/<tr[^>]*data-time="([^"]*)"[^>]*>([\s\S]*?)<\/tr>/g)];
   if (!rows.length) throw new Error("the match list has no games");
-  return rows.map(([, day, row], i) => {
+  return rows.flatMap(([, day, row], i) => {
     const date = day!.match(/^(\d{4})(\d{2})(\d{2})$/);
     const link = row!.match(/href="\/tilastot\/[^"]*\/ottelut\/(\d+)\/"[^>]*>([^<]*?)\s+-\s+([^<]*?)\s*<\/a>/);
+    if (!date || !link) throw new Error(`game ${i + 1} of the match list couldn't be read`);
+    // A game whose kickoff isn't set yet has no time to show, so it waits until the list gives one.
     const time = row!.match(/<td class="desktop-only align-center">\s*(\d{1,2}):(\d{2})\s*<\/td>/);
-    if (!date || !link || !time) throw new Error(`game ${i + 1} of the match list couldn't be read`);
+    if (!time) return [];
     const kickoff = helsinkiTime(`${date[1]}-${date[2]}-${date[3]}`, `${time[1]!.padStart(2, "0")}:${time[2]}`);
     const score = row!.match(/<span>\s*(\d+)\s*(?:&mdash;|—)\s*(\d+)\s*<\/span>/);
-    return {
+    return [{
       fixture: {
         id: `${VEIKKAUSLIIGA_PREFIX}${link[1]}`, league: VEIKKAUSLIIGA, kickoff: kickoff.toISOString(),
         home: decode(link[2]!), away: decode(link[3]!), competition: "Veikkausliiga", stage: null, notes: [],
@@ -145,7 +149,7 @@ async function veikkausliigaGames(feeds: Feeds, now: Date): Promise<Game[]> {
       off: false,
       finland: false,
       ended: score && kickoff.getTime() + GAME_LENGTH_MS <= now.getTime() ? { goals: [score[1]!, score[2]!], after: null } : null,
-    };
+    }];
   });
 }
 
