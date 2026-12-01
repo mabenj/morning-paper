@@ -176,3 +176,143 @@ test("a fixture in the prompt says where in its competition the game stands", as
     "[401862895] 22:00 Bayern Munich v Paris Saint-Germain (UEFA Champions League, Semifinals; 2nd Leg - Paris Saint-Germain advance 6-5 on aggregate)",
   );
 });
+
+// Last night's scores: the next paper reads the final scores of the games the paper before it picked.
+
+const EMPTY_BOARD = JSON.stringify({ leagues: [], events: [] });
+/** ESPN answering each day's scoreboard (`YYYYMMDD`) with a recording, every league alike; other days have no games. */
+function espnByDay(boards: Record<string, string>, change: (url: string) => Response | undefined = () => undefined) {
+  const { feeds } = recordedFeeds();
+  const get: typeof feeds.get = async (url) =>
+    new URL(url).hostname !== ESPN ? feeds.get(url) : change(url) ?? new Response(boards[new URL(url).searchParams.get("dates") ?? ""] ?? EMPTY_BOARD);
+  return { ...feeds, get };
+}
+
+/** 06:40 in Helsinki on `day`, in November or December. */
+const morningOf = (day: string) => new Date(`${day}T04:40:00Z`);
+
+/** Makes a paper on each day in turn, in one database, and gives the last one's page and job output. */
+async function papersOn(
+  days: { day: string; at?: Date; picks?: PickAnswer[]; feeds: ReturnType<typeof espnByDay>; job?: "make-paper" | "dry-run" }[],
+  db = new Database(":memory:"),
+) {
+  let last = { text: "", output: "" };
+  for (const { day, at, picks = [], feeds, job = "make-paper" } of days) {
+    const { app, output } = build({ db, engine: picking(...picks), feeds, now: at ?? morningOf(day) });
+    expect(await app.job(job)).toBe(0);
+    last = { text: plain((await page(app)).html), output: output() };
+  }
+  return last;
+}
+
+test("the next paper shows the final scores of the games the paper before picked", async () => {
+  const feeds = espnByDay({ "20261129": scoreboard("final") });
+  const { text } = await papersOn([
+    { day: "2026-11-29", picks: [{ id: "401878753", reason: "1st vs 2nd" }], feeds },
+    { day: "2026-11-30", feeds },
+  ]);
+
+  expect(text).toContain("Yesterday Arsenal 2–2 Manchester City English Premier League");
+  expect(text).not.toContain("Everton");
+});
+
+test("Finland's men's game of the day before shows its score though the paper before didn't pick it", async () => {
+  const { text } = await papersOn([
+    { day: "2026-11-15", feeds: recordedFeeds({ down: [ESPN] }).feeds as ReturnType<typeof espnByDay> },
+    { day: "2026-11-16", feeds: espnByDay({ "20261115": scoreboard("finland-men") }) },
+  ]);
+
+  expect(text).toContain("Football Yesterday Finland 7–2 San Marino UEFA Nations League");
+  expect(text).not.toContain("England");
+});
+
+test("after a day without a paper no scores show, not even Finland's", async () => {
+  const feeds = espnByDay({ "20261115": scoreboard("finland-men") });
+  const { text, output } = await papersOn([
+    { day: "2026-11-14", feeds },
+    { day: "2026-11-16", feeds },
+  ]);
+
+  expect(text).not.toContain("San Marino");
+  expect(text).not.toContain("Football");
+  expect(output).not.toContain("Football");
+});
+
+test("with neither games today nor scores from the picks before, the widget is still absent", async () => {
+  const feeds = espnByDay({ "20261129": scoreboard("final") });
+  const { text } = await papersOn([
+    { day: "2026-11-29", feeds },
+    { day: "2026-11-30", feeds },
+  ]);
+
+  expect(text).not.toContain("Football");
+  expect(text).not.toContain("Arsenal");
+});
+
+/** The German Cup's games of 1.12.2026, moved to `day` so they're on a day after a recorded result. */
+const cupGamesOn = (day: string) => scoreboard("scheduled").replaceAll("2026-12-01", day);
+
+test("when yesterday's scoreboard of a picked game fails, the scores are left out with a note and today's games still show", async () => {
+  const unavailable = () => new Response("Service unavailable", { status: 503 });
+  const { text, output } = await papersOn([
+    { day: "2026-11-29", picks: [{ id: "401878753", reason: "1st vs 2nd" }], feeds: espnByDay({ "20261129": scoreboard("final") }) },
+    {
+      day: "2026-11-30", picks: [{ id: "401932935", reason: "Holders at home" }],
+      feeds: espnByDay({ "20261130": cupGamesOn("2026-11-30") }, (url) => (url.includes("/eng.1/") && !url.endsWith("20261130") ? unavailable() : undefined)),
+    },
+  ]);
+
+  expect(text).toContain("Football today 21:45 Bayern Munich – Hertha Berlin German Cup Holders at home Yesterday Some of yesterday's scores couldn't be read.");
+  expect(text).not.toContain("Arsenal");
+  expect(output).toContain("Football: some scoreboards failed (eng.1 20261128: HTTP 503; eng.1 20261129: HTTP 503)");
+});
+
+test("a game settled on penalties shows the shootout after its score", async () => {
+  const feeds = espnByDay({ "20260329": scoreboard("penalties") });
+  const { text } = await papersOn([
+    { day: "2026-03-30", at: new Date("2026-03-30T03:40:00Z"), feeds },
+    { day: "2026-03-31", at: new Date("2026-03-31T03:40:00Z"), feeds },
+  ]);
+
+  expect(text).toContain("Yesterday Cape Verde 1–1 Finland (4–2 pens) International Friendly");
+});
+
+test("the dry-run prints last night's scores after the day's games", async () => {
+  const feeds = espnByDay({ "20261129": scoreboard("final"), "20261130": cupGamesOn("2026-11-30") });
+  const { output } = await papersOn([
+    { day: "2026-11-29", picks: [{ id: "401878753", reason: "1st vs 2nd" }, { id: "401879229", reason: "Merseyside derby" }], feeds },
+    { day: "2026-11-30", picks: [{ id: "401932935", reason: "Holders at home" }], feeds, job: "dry-run" },
+  ]);
+
+  expect(output).toContain(
+    "Football today:\n  21:45 Bayern Munich v Hertha Berlin (German Cup, Round of 16): Holders at home\n" +
+      "Football yesterday:\n  Everton 1–1 Liverpool (English Premier League)\n  Arsenal 2–2 Manchester City (English Premier League)",
+  );
+});
+
+test("an archived paper shows the scores it had, and the next day's paper doesn't show them again", async () => {
+  const db = new Database(":memory:");
+  const feeds = espnByDay({ "20261129": scoreboard("final") });
+  await papersOn([
+    { day: "2026-11-29", picks: [{ id: "401878753", reason: "1st vs 2nd" }], feeds },
+    { day: "2026-11-30", feeds },
+  ], db);
+  const { text } = await papersOn([{ day: "2026-12-01", feeds: recordedFeeds({ down: [ESPN] }).feeds as ReturnType<typeof espnByDay> }], db);
+  expect(text).not.toContain("Arsenal");
+
+  const archived = plain((await page(build({ db, now: morningOf("2026-12-01") }).app, "/archive/2026-11-30")).html);
+  expect(archived).toContain("Yesterday Arsenal 2–2 Manchester City English Premier League");
+  expect(archived).toContain("football fixtures from ESPN");
+});
+
+test("a game decided in extra time says so after its score", async () => {
+  const board = JSON.parse(scoreboard("final"));
+  board.events.find((e: { id: string }) => e.id === "401878753").status.type = { name: "STATUS_FINAL_AET", state: "post", completed: true, detail: "AET" };
+  const feeds = espnByDay({ "20261129": JSON.stringify(board) });
+  const { text } = await papersOn([
+    { day: "2026-11-29", picks: [{ id: "401878753", reason: "1st vs 2nd" }], feeds },
+    { day: "2026-11-30", feeds },
+  ]);
+
+  expect(text).toContain("Yesterday Arsenal 2–2 Manchester City (a.e.t.) English Premier League");
+});
