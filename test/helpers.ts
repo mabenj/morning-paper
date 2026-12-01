@@ -118,6 +118,8 @@ const FEED_RECORDINGS: Record<string, string> = {
   "tie.digitraffic.fi": "digitraffic-forecasts.json",
   // Every league's scoreboard, any day: the German Cup's games of 1.12.2026.
   "site.api.espn.com": "espn-scoreboard-scheduled.json",
+  // Every deal forum's RSS: io-tech's tech deals forum as it was at 10:31 in Helsinki on 1.12.2026.
+  "bbs.io-tech.fi": "iotech-tekniikka.rss",
 };
 
 /** The morning the feed recordings are for: 06:40 in Helsinki on Sunday 29.11.2026. */

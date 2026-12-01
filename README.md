@@ -2,7 +2,7 @@
 
 A short daily news paper of about ten items that Claude picks from the web, served as a small Bun app.
 
-Each morning the app gives Claude the date, the reader's Interest profile, the stories the last week's papers covered and the day's football Fixtures, and asks for structured items and the notable games. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with its date, the day's Finnish name days and the flag day, if it is one, then the Feed lines as widgets: the day's weather with the daylight and the roads, a chart of the day's electricity prices, the Markets, and the day's notable football games. Then come 2–3 Must-know stories, then the rest grouped by Topic. The stories are set in a Times-like serif. Each item shows its headline and why it matters; its summary opens on a tap. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
+Each morning the app gives Claude the date, the reader's Interest profile, the stories the last week's papers covered, the day's football Fixtures and the fresh threads of io-tech's deal forums, and asks for structured items, the notable games and the Deals. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with its date, the day's Finnish name days and the flag day, if it is one, then the Feed lines as widgets: the day's weather with the daylight and the roads, a chart of the day's electricity prices, the Markets, and the day's notable football games. Then come 2–3 Must-know stories, then the rest grouped by Topic, and last the day's Deals, if any. The stories are set in a Times-like serif. Each item shows its headline and why it matters; its summary opens on a tap. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
 
 TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No dependencies and no build step.
 
@@ -88,9 +88,9 @@ Two things tell the owner to come back:
 
 ### Feed lines
 
-The lines above the Must-know items come from free, keyless data sources, fetched while Claude makes the paper. The football Fixtures are fetched before, because Claude picks from them, but what the widget shows of a game still comes from ESPN. Their figures go from the source's answer to the page with only rounding for display, and never pass through Claude. Each feed tries its primary source, then its backup. A feed whose sources fail leaves its widget empty and says so ("No prices this morning."); the roads, which have no backup, are just left out. The paper is still made, and the job's output says which source failed and why.
+The lines above the Must-know items come from free, keyless data sources, fetched while Claude makes the paper. The football Fixtures and the deal threads are fetched before, because Claude picks from them, but what the football widget shows of a game still comes from ESPN. Their figures go from the source's answer to the page with only rounding for display, and never pass through Claude. Each feed tries its primary source, then its backup. A feed whose sources fail leaves its widget empty and says so ("No prices this morning."); the roads, which have no backup, are just left out. The paper is still made, and the job's output says which source failed and why.
 
-The paper saves what its widgets draw: the hourly forecast from 06 to 23, every price slot of the day, each Markets figure's change, the roads, and the picked games with their Fixture data and Claude's reasons. A paper made before the widgets shows its row of figures instead, and one made before that its lines in full.
+The paper saves what its widgets draw: the hourly forecast from 06 to 23, every price slot of the day, each Markets figure's change, the roads, the picked games with their Fixture data and Claude's reasons, and the Deals. A paper made before the widgets shows its row of figures instead, and one made before that its lines in full.
 
 | Line | Primary | Backup |
 |---|---|---|
@@ -100,12 +100,19 @@ The paper saves what its widgets draw: the hourly forecast from 06 to 23, every 
 | OMX Helsinki 25, S&P 500, Nasdaq Composite, STOXX 600: the change at the previous close | Yahoo Finance `v7/finance/spark` | CNBC's quote service |
 | EUR/USD | [ECB euro reference rate](https://data-api.ecb.europa.eu) | Yahoo Finance `EURUSD=X` |
 | Football: the day's Fixtures, each with its kickoff, teams and competition | ESPN's soccer scoreboard, `site.api.espn.com/apis/site/v2/sports/soccer/<league>/scoreboard?dates=YYYYMMDD` | none |
+| Deals: the deal forums' threads with a post in the last two days | io-tech's forum RSS, `bbs.io-tech.fi/forums/<forum>/index.rss?order=post_date` | none |
 
 #### Football
 
 Claude gets the day's Fixtures and picks the notable games, with no cap: top clubs or nations meeting, finals, semi-finals and other decisive knockout games, title races and relegation fights. Each pick is a Fixture's id and a short reason. The widget shows each pick's kickoff in local time, its teams and competition from ESPN, and Claude's reason. A pick that isn't a Fixture is ignored, and the job's output names it. A Finland men's game (ESPN team id 458) is always shown, without a reason if Claude didn't pick it. The prompt also tells Claude that no Item may merely announce a game. On a day with no picks the widget isn't there at all. When every scoreboard fails, the widget says "No fixtures this morning." and Claude is told to pick none.
 
 The Fixtures come from these ESPN leagues: the top divisions of England, Spain, Italy, Germany and France; the Champions League, Europa League and Conference League; the FA Cup, Copa del Rey, DFB-Pokal and Coppa Italia; and the men's and women's World Cup, Euros, their qualifiers, the Nations League and friendlies. Veikkausliiga isn't covered: ESPN has no data for it. ESPN's days are US Eastern days, so the app reads each league's scoreboard for the paper's date and the day before, and keeps the games that kick off on the paper's local date. Postponed and cancelled games are left out. Like Yahoo's, ESPN's API is unofficial: no key, no published terms for it.
+
+#### Deals
+
+The deals Feed reads the RSS of io-tech's four "Hyvät tarjoukset" forums: tekniikkatarjoukset (101), pelitarjoukset (102), ruoka-ja-taloustarviketarjoukset (103) and muut-tarjoukset (104). With `?order=post_date` each gives its 50 newest threads by start date, without the pinned ones. The RSS dates a thread by its latest post, not its start, so the Feed keeps the threads with a post in the last two days. Each goes to Claude with its forum, title, link, latest post, reply count and opening post, which holds the deal's product, price and store. The prompt also gives the latest page of each forum's pinned "★ Hyvät … tarjoukset ★" thread for Claude to fetch, the Deals of the last 30 days' papers, and what a very good deal is: one the reader would regret missing, judged mainly by how warmly the forum received it, of any kind, not ended and not older than about two days. Most days have none or one.
+
+A Deal is dropped, and the job's output names it, when its link isn't io-tech's, when an earlier paper showed the same thread or post, or when its link came neither from the Feed nor from the run's searches and fetched pages. Deals never count toward the items, so they can't save a run with too few. The widget comes last, after the Topics: each Deal as product · price · store with Claude's line on why, linking to its io-tech thread. On a day without Deals it isn't there at all. When no forum can be read, it says "The deal forums couldn't be read this morning." and Claude is told to give none. io-tech has no deal-ended prefix, so Claude judges that from the thread. io-tech's `robots.txt` disallows Claude's crawler, so a fetch of the pinned threads may fail; the Feed's own threads don't depend on it.
 
 Two things on the page need no feed. Sunrise, sunset and the day's length are worked out from `MORNING_PAPER_LATLON`. The flag days are the Ministry of the Interior's official and established ones, in `src/flagdays.ts`; one-off flag days, such as election days, aren't known.
 
@@ -131,7 +138,7 @@ The owner's paper on a Monday opens with "Your profile this week": the reason of
 bun src/main.ts dry-run
 ```
 
-This makes one real paper and uses one paper's worth of allowance. It prints the paper with its Feed lines, every feed that failed, every dropped item and the reason it was dropped, the run's cost, and how far the plan's 5-hour and weekly windows moved. It works on an in-memory copy of the database, so it saves nothing, not even the seed profile. It exits 1 when no paper could be made, the same as `make-paper`.
+This makes one real paper and uses one paper's worth of allowance. It prints the paper with its Feed lines and Deals, every feed that failed, every dropped item and Deal and the reason it was dropped, the run's cost, and how far the plan's 5-hour and weekly windows moved. It works on an in-memory copy of the database, so it saves nothing, not even the seed profile. It exits 1 when no paper could be made, the same as `make-paper`.
 
 ## Test
 
@@ -139,7 +146,7 @@ This makes one real paper and uses one paper's worth of allowance. It prints the
 bun test
 ```
 
-The tests build the whole app with the engine, `claude setup-token` and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. The fake feeds replay responses recorded from the real sources on 28.11.2026 (`test/fixtures/feeds/`, coordinates changed), and ESPN scoreboards recorded on 1.12.2026 (`espn-scoreboard-*.json`, trimmed), with a source made to fail per test. A rejected login replays `test/fixtures/login-rejected.stream.jsonl` and `not-logged-in.stream.jsonl`, trimmed recordings of real runs with a bad token and with none. The name days come from a small made-up table (`test/fixtures/namedays.json`). Running them costs nothing: no network, no Claude.
+The tests build the whole app with the engine, `claude setup-token` and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. The fake feeds replay responses recorded from the real sources on 28.11.2026 (`test/fixtures/feeds/`, coordinates changed), ESPN scoreboards recorded on 1.12.2026 (`espn-scoreboard-*.json`, trimmed) and io-tech's deal forum RSS recorded the same day (`iotech-*.rss`, items dropped), with a source made to fail per test. A rejected login replays `test/fixtures/login-rejected.stream.jsonl` and `not-logged-in.stream.jsonl`, trimmed recordings of real runs with a bad token and with none. The name days come from a small made-up table (`test/fixtures/namedays.json`). Running them costs nothing: no network, no Claude.
 
 ## Docker
 
