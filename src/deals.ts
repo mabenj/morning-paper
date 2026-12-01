@@ -100,15 +100,19 @@ export function threadLines(t: DealThread) {
 }
 
 /**
- * What makes two Deal links the same Deal: a deal thread is one Deal whichever of its pages or posts a link names.
- * A post in a pinned thread is a Deal of its own. Null for a link that isn't io-tech's.
+ * What makes two Deal links the same Deal, as `key`: a deal thread is one Deal whichever of its pages or posts a link
+ * names, and a post in a pinned thread is a Deal of its own. A link that can't be a Deal says why instead: one that
+ * isn't io-tech's, or a pinned thread's page with no post, which shows whatever was posted there last.
  */
-export function dealKey(url: string) {
+export function dealKey(url: string): { key: string } | { unfit: string } {
   const parsed = URL.parse(url);
-  if (!parsed || parsed.hostname !== "bbs.io-tech.fi") return null;
+  if (!parsed || parsed.hostname !== "bbs.io-tech.fi") return { unfit: "not a link to io-tech's forums" };
   const thread = parsed.pathname.match(/^\/threads\/(?:[^/]*\.)?(\d+)(?:\/|$)/)?.[1];
-  if (thread && !PINNED.includes(thread)) return `thread ${thread}`;
-  return `${parsed.pathname.replace(/\/$/, "")}${parsed.search}`;
+  if (thread && !PINNED.includes(thread)) return { key: `thread ${thread}` };
+  const post = parsed.pathname.match(/^\/posts\/(\d+)/)?.[1] ?? `${parsed.pathname}${parsed.hash}`.match(/[/#]post-(\d+)/)?.[1];
+  if (post) return { key: `post ${post}` };
+  if (thread) return { unfit: "a pinned thread's page, not the deal's post" };
+  return { key: `${parsed.pathname.replace(/\/$/, "")}${parsed.search}` };
 }
 
 /** A Deal on one line: "Braun Series 9 · 186,75 € · Notino.fi". */
