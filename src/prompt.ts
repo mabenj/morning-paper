@@ -1,13 +1,30 @@
 // What Claude is asked each morning and each Sunday night, and the shapes its answers must take.
 import type { FeedbackEvent } from "./store";
-import { DAY_MS, localDay } from "./dates";
+import { DAY_MS, localDay, shortDate } from "./dates";
 import { fixtureLine, type Fixture } from "./football";
+import { dealTitle, PINNED_LINKS, threadLines, type DealThread, type ShownDeal } from "./deals";
 
 export const ITEM_SCHEMA = {
   type: "object",
   additionalProperties: false,
-  required: ["items", "picks"],
+  required: ["items", "picks", "deals"],
   properties: {
+    deals: {
+      type: "array",
+      description: "The very good deals from io-tech's deal forums; usually none or one",
+      items: {
+        type: "object",
+        additionalProperties: false,
+        required: ["product", "price", "store", "why", "url"],
+        properties: {
+          product: { type: "string" },
+          price: { type: "string", description: "The deal price, as the forum gives it" },
+          store: { type: "string" },
+          why: { type: "string", description: "One line on why it's worth it" },
+          url: { type: "string", description: "The deal's io-tech thread or post, exactly as listed or as on a page fetched in this run" },
+        },
+      },
+    },
     picks: {
       type: "array",
       description: "Today's notable football games, from the fixtures list",
@@ -85,8 +102,33 @@ Pick every notable game, with no limit: top clubs or nations meeting, finals, se
 No item may merely announce a game: the paper lists the games, so a football item must be a real story, such as a transfer, a sacked manager or what a result means.`;
 }
 
-export function paperPrompt(options: { now: Date; profile: string; recent: RecentStory[]; notes?: string[]; fixtures?: Fixture[] | null }) {
-  const { now, profile, recent, notes = [], fixtures = [] } = options;
+/** The deal threads for Claude to pick Deals from; null when the deals Feed failed. */
+function dealsSection(threads: DealThread[] | null, shown: ShownDeal[]) {
+  if (threads === null) return `The paper also ends with Deals from io-tech's deal forums, but the forums couldn't be read this morning, so give no deals.`;
+  const list = threads.length ? threads.map(threadLines).join("\n") : "No threads with a post in the last two days.";
+  return `The paper also ends with Deals: the very good deals from io-tech's "Hyvät tarjoukset" forums, kept apart from the items. These are the forums' threads with a post in the last two days, each with its forum, its link, its latest post's time and its number of replies, and the opening post under it:
+
+<deal-threads>
+${list}
+</deal-threads>
+
+Each forum also has a pinned "★ Hyvät … tarjoukset ★" thread where deals are posted as replies. Fetch the latest page of each:
+${PINNED_LINKS.join("\n")}
+
+The Deals earlier papers showed, each with its paper's date. Never give one of them again:
+
+<earlier-deals>
+${shown.length ? shown.map(({ date, deal }) => `- ${dealTitle(deal)} ${deal.url} (${shortDate(date)})`).join("\n") : "None lately."}
+</earlier-deals>
+
+A very good deal is one the reader would regret missing. The bar is high: judge a deal mainly by how warmly the forum received it (many replies, reactions, people saying they bought it, the tone of the thread), not by its discount alone; a mediocre "-20%" is not one. Any kind of deal counts: tech, games, groceries or anything else. Leave out deals the thread shows have ended or sold out ("loppu", "ohi", a locked thread, a price gone back up), and deals first posted more than about two days ago. Most days have none or one; none is normal. For each deal give the product, the price, the store, one line on why it's worth it, and the link to its io-tech thread or post, exactly as listed above or as it appeared on a page you fetched.`;
+}
+
+export function paperPrompt(options: {
+  now: Date; profile: string; recent: RecentStory[]; notes?: string[]; fixtures?: Fixture[] | null;
+  dealThreads?: DealThread[] | null; shownDeals?: ShownDeal[];
+}) {
+  const { now, profile, recent, notes = [], fixtures = [], dealThreads = [], shownDeals = [] } = options;
   const history = recent.length
     ? recent.map((story) => `[${story.id}] ${story.headline} (${story.source})`).join("\n")
     : "No stories covered in the last week.";
@@ -118,6 +160,8 @@ Must-know: Mark 2-3 items as mustKnow. These are the biggest stories in the read
 Each item: a headline, the source's name, the url, the topic, mustKnow, a summary of what happened in 2-3 sentences, and whyItMatters in one line.
 
 ${footballSection(fixtures)}
+
+${dealsSection(dealThreads, shownDeals)}
 
 Every item's url must be the exact URL of the article as it appeared in a search result or a page you fetched in this run. Do not guess or construct URLs.
 

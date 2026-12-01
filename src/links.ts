@@ -1,5 +1,7 @@
-// The item check: an item reaches the paper only with a URL the run actually found or fetched, and at most three are Must-know.
+// The link check: an item reaches the paper only with a URL the run actually found or fetched, and at most three are Must-know.
+// A Deal's link may also be one the deals Feed gave.
 import type { EngineRun, Item } from "./app";
+import { dealKey, type Deal, type ShownDeal } from "./deals";
 
 const FIELDS = ["headline", "source", "url", "topic", "summary", "whyItMatters"] as const;
 
@@ -53,6 +55,39 @@ export function checkItems(run: EngineRun): { kept: Item[]; dropped: Dropped[] }
     } else {
       const mustKnow = item.mustKnow && kept.filter((k) => k.mustKnow).length < MAX_MUST_KNOW;
       kept.push({ ...item, mustKnow, language: languageOf(item.language) });
+    }
+  }
+  return { kept, dropped };
+}
+
+const DEAL_FIELDS = ["product", "price", "store", "why", "url"] as const;
+
+export type DroppedDeal = { deal: Partial<Deal>; reason: string };
+
+/**
+ * Keeps the Deals in the deal shape that link to io-tech, with a link the deals Feed gave (`given`) or the run saw,
+ * and that no earlier paper showed.
+ */
+export function checkDeals(run: EngineRun, given: string[], shown: ShownDeal[]): { kept: Deal[]; dropped: DroppedDeal[] } {
+  const shownOn = new Map(shown.map(({ date, deal }) => [dealKey(deal.url), date]));
+  const deals = (run.output as { deals?: unknown } | null)?.deals;
+  const urls = seen(run);
+  for (const url of given) urls.add(normal(url) ?? url);
+  const kept: Deal[] = [];
+  const dropped: DroppedDeal[] = [];
+  for (const raw of Array.isArray(deals) ? deals : []) {
+    const deal = raw as Deal;
+    const key = deal && typeof deal.url === "string" ? dealKey(deal.url) : null;
+    if (!deal || DEAL_FIELDS.some((f) => typeof deal[f] !== "string") || !deal.product.trim()) {
+      dropped.push({ deal, reason: "not in the deal shape" });
+    } else if (!key) {
+      dropped.push({ deal, reason: "not a link to io-tech's forums" });
+    } else if (shownOn.has(key)) {
+      dropped.push({ deal, reason: `shown in the paper of ${shownOn.get(key)}` });
+    } else if (!urls.has(normal(deal.url)!)) {
+      dropped.push({ deal, reason: "not found or fetched in this run, nor given by the deals Feed" });
+    } else {
+      kept.push(Object.fromEntries(DEAL_FIELDS.map((f) => [f, deal[f].trim()])) as Deal);
     }
   }
   return { kept, dropped };
