@@ -7,7 +7,7 @@ import { checkDeals, checkItems } from "./links";
 import { ITEM_SCHEMA, paperPrompt, REVISION_SCHEMA, revisionPrompt, storyId, type RecentStory } from "./prompt";
 import { readFeeds } from "./feeds";
 import { choosePicks, footballLine, lastNight, readFixtures } from "./football";
-import { dealsLine, readDealThreads, type ShownDeal } from "./deals";
+import { paperDeals, readDealThreads, type ShownDeal } from "./deals";
 import { createLogin, tokenDates, type StartLogin } from "./login";
 import { DAY_MS, dayOf, localDay, WEEK_MS } from "./dates";
 
@@ -192,11 +192,12 @@ export function createApp(deps: AppDeps) {
     const chosen = football && choosePicks((run.output as { picks?: unknown } | null)?.picks, football);
     for (const pick of chosen?.ignored ?? []) deps.print(`Not a fixture: pick ${pick} isn't among today's games.`);
     const scores = football && before ? lastNight(before.lines?.football?.picks ?? [], football) : undefined;
-    const deals = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
-    for (const { deal, reason } of deals?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
-    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks, scores), deals: deals && dealsLine(deals.kept) };
+    const checked = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
+    for (const { deal, reason } of checked?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
+    const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks, scores) };
+    const deals = checked && paperDeals(checked.kept);
     const date = dayOf(now);
-    const paper = { date, madeAt: now.toISOString(), costUsd: run.costUsd, nameDays: nameDays(deps.nameDaysFile, date), lines, items };
+    const paper = { date, madeAt: now.toISOString(), costUsd: run.costUsd, nameDays: nameDays(deps.nameDaysFile, date), lines, deals, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 
@@ -211,7 +212,7 @@ export function createApp(deps: AppDeps) {
   /** Every Deal the papers before `now`'s day showed, newest paper first. */
   function shownDeals(now: Date): ShownDeal[] {
     return store.paperDatesBetween("", dayOf(now)).flatMap((date) =>
-      (store.paperOn(date)!.lines?.deals?.deals ?? []).map((deal) => ({ date, deal })),
+      (store.paperOn(date)!.deals?.deals ?? []).map((deal) => ({ date, deal })),
     );
   }
 

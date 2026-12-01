@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import type { Item } from "./app";
 import type { FeedLines } from "./feeds";
-import type { Deal } from "./deals";
+import type { Deal, PaperDeals } from "./deals";
 import type { PaperView } from "./page";
 
 /** Votes are kept as events: an item's latest vote is the one that stands. */
@@ -35,7 +35,15 @@ export type FeedbackTarget = { item: number } | { deal: number } | null;
 /** One change in the profile log: the seed import, an owner edit or a weekly revision. */
 export type ProfileChange = { at: string; kind: "seed" | "owner" | "revision"; who: string | null; reason: string | null; text: string };
 
-/** A feedback event as SQLite returns it: `mustKnow` is 0 or 1, or null when the item is gone; a Deal is its place and its paper's Feed lines. */
+/**
+ * What the `feed_lines` table keeps of a paper: its Feed lines, and its Deals beside them under `deals`. The Deals
+ * aren't a Feed line; they're kept there because that's where they were first saved.
+ */
+type StoredLines = FeedLines & { deals?: PaperDeals | null };
+/** A paper's `position`th Deal (0-based) from its stored lines. */
+const dealIn = (json: string | null, position: number) => (json ? (JSON.parse(json) as StoredLines).deals?.deals[position] : null) ?? null;
+
+/** A feedback event as SQLite returns it: `mustKnow` is 0 or 1, or null when the item is gone; a Deal is its place and its paper's stored lines. */
 type FeedbackRow = Omit<FeedbackEvent, "mustKnow" | "deal"> & { mustKnow: number | null; dealPosition: number | null; lines: string | null };
 /** An item as SQLite returns it: `mustKnow` is 0 or 1, and the Update's earlier item is in two columns. */
 type ItemRow = Omit<Item, "mustKnow" | "updateOf"> & { mustKnow: number; updateOf: string | null; updateHeadline: string | null };
@@ -92,11 +100,13 @@ export function createStore(db: Database, now: () => Date) {
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
       .all(paper.id) as ItemRow[];
-    const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
+    const stored = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
+    const { deals, ...lines } = stored ? (JSON.parse(stored.json) as StoredLines) : { deals: undefined };
     return {
       ...paper,
       nameDays: paper.nameDays === null ? undefined : (JSON.parse(paper.nameDays) as string[]),
-      lines: lines ? (JSON.parse(lines.json) as FeedLines) : null,
+      lines: stored ? (lines as FeedLines) : null,
+      deals,
       items: items.map(({ updateOf, updateHeadline, ...item }) => ({
         ...item,
         mustKnow: item.mustKnow === 1,
@@ -148,7 +158,7 @@ export function createStore(db: Database, now: () => Date) {
         .all(since)
         .map((row) => {
           const { dealPosition, lines, ...event } = row as FeedbackRow;
-          const deal = dealPosition === null || !lines ? null : ((JSON.parse(lines) as FeedLines).deals?.deals?.[dealPosition] ?? null);
+          const deal = dealPosition === null ? null : dealIn(lines, dealPosition);
           return { ...event, mustKnow: event.mustKnow === 1, deal };
         });
     },
@@ -176,7 +186,7 @@ export function createStore(db: Database, now: () => Date) {
             item.language, item.update?.id ?? null, item.update?.headline ?? null,
           ),
         );
-        if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify(paper.lines));
+        if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify({ ...paper.lines, deals: paper.deals }));
       })();
     },
 
@@ -226,7 +236,7 @@ export function createStore(db: Database, now: () => Date) {
     /** The paper's `position`th Deal (0-based), as it showed it. */
     storedDeal(paperId: number, position: number) {
       const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paperId) as { json: string } | null;
-      return (lines && (JSON.parse(lines.json) as FeedLines).deals?.deals?.[position]) ?? null;
+      return dealIn(lines?.json ?? null, position);
     },
 
     record(kind: FeedbackKind, paperId: number, about: FeedbackTarget, who: string, text: string | null = null) {

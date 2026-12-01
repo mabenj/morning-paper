@@ -118,8 +118,10 @@ export function dealKey(url: string): { key: string } | { unfit: string } {
 /** A Deal on one line: "Braun Series 9 · 186,75 € · Notino.fi". */
 export const dealTitle = (d: Deal) => [d.product, d.price, d.store].filter(Boolean).join(" · ");
 
-/** The Deals widget's Feed line: the picked Deals, credited to io-tech when there are any. */
-export function dealsLine(deals: Deal[]) {
+/** A Paper's Deals: the picked Deals, their text for the Dry-run, and io-tech's credit when there are any. */
+export type PaperDeals = { text: string; credits: string[]; deals: Deal[] };
+
+export function paperDeals(deals: Deal[]): PaperDeals {
   const lines = deals.map((d) => `  ${dealTitle(d)}${d.why ? `: ${d.why}` : ""}\n  ${d.url}`);
   return { text: `Deals:\n${lines.join("\n")}`, credits: deals.length ? [DEALS_CREDIT] : [], deals };
 }
