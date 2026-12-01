@@ -161,3 +161,67 @@ test("the paper's Run is told to weigh what the Interest profile learned about d
 
   expect(requests[0]!.prompt).toContain("what the Interest profile says about the deals the reader values");
 });
+
+/** A database as the live one was before Deal Feedback: a paper of 30.11.2026 with the owner's Feedback on its items. */
+function oldDatabase() {
+  const db = new Database(":memory:");
+  db.run(`CREATE TABLE profile (id INTEGER PRIMARY KEY CHECK (id = 1), text TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  db.run(`CREATE TABLE papers (id INTEGER PRIMARY KEY, date TEXT NOT NULL, made_at TEXT NOT NULL, cost_usd REAL)`);
+  db.run(`CREATE TABLE items (
+    paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER NOT NULL,
+    headline TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, topic TEXT NOT NULL,
+    must_know INTEGER NOT NULL, summary TEXT NOT NULL, why TEXT NOT NULL, update_of TEXT, update_headline TEXT,
+    language TEXT NOT NULL DEFAULT 'en')`);
+  db.run(`CREATE TABLE feedback (
+    id INTEGER PRIMARY KEY, kind TEXT NOT NULL CHECK (kind IN ('up', 'down', 'open', 'note')),
+    paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER, text TEXT,
+    who TEXT NOT NULL, at TEXT NOT NULL, applied_at TEXT)`);
+  db.run(`CREATE TABLE feed_lines (paper_id INTEGER PRIMARY KEY REFERENCES papers(id), json TEXT NOT NULL)`);
+  db.run(`CREATE TABLE profile_log (
+    id INTEGER PRIMARY KEY, at TEXT NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('seed', 'owner', 'revision')),
+    who TEXT, reason TEXT, text TEXT NOT NULL)`);
+  db.run(`INSERT INTO profile VALUES (1, 'Cycling and local news.', '2026-11-01T00:00:00.000Z')`);
+  db.run(`INSERT INTO papers VALUES (1, '2026-11-30', '2026-11-30T04:40:00.000Z', 1.1)`);
+  const item = db.query(`INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why) VALUES (1, ?, ?, 'Courier', ?, ?, 0, 'What happened.', 'Why.')`);
+  item.run(0, "Harbour bridge opens to cyclists", "https://courier.example/bridge", "Lakeside");
+  item.run(1, "Sprinter wins the opening stage", "https://pitchside.example/stage", "Cycling");
+  const feedback = db.query(`INSERT INTO feedback (kind, paper_id, position, text, who, at) VALUES (?, 1, ?, ?, ?, ?)`);
+  feedback.run("up", 0, null, OWNER, "2026-11-30T05:00:00.000Z");
+  feedback.run("down", 0, null, OWNER, "2026-11-30T05:01:00.000Z");
+  feedback.run("up", 1, null, OWNER, "2026-11-30T05:02:00.000Z");
+  feedback.run("open", 1, null, OWNER, "2026-11-30T05:03:00.000Z");
+  feedback.run("open", 1, null, OWNER, "2026-11-30T05:04:00.000Z");
+  feedback.run("note", null, "More gravel racing.", OWNER, "2026-11-30T05:05:00.000Z");
+  return db;
+}
+
+test("a database from before Deal Feedback opens with its Feedback reading and counting the same, and takes Deal Feedback too", async () => {
+  const db = oldDatabase();
+
+  const { app } = await paperWithDeals({ db });
+  expect(app.feedback().map(({ kind, position, headline, text, deal }) => ({ kind, position, headline, text, deal }))).toEqual([
+    { kind: "up", position: 0, headline: "Harbour bridge opens to cyclists", text: null, deal: null },
+    { kind: "down", position: 0, headline: "Harbour bridge opens to cyclists", text: null, deal: null },
+    { kind: "up", position: 1, headline: "Sprinter wins the opening stage", text: null, deal: null },
+    { kind: "open", position: 1, headline: "Sprinter wins the opening stage", text: null, deal: null },
+    { kind: "open", position: 1, headline: "Sprinter wins the opening stage", text: null, deal: null },
+    { kind: "note", position: null, headline: null, text: "More gravel racing.", deal: null },
+  ]);
+  const archived = (await page(app, "/archive/2026-11-30", OWNER)).html;
+  const pressed = (n: number) => archived.slice(archived.indexOf(`id="item-${n}"`), archived.indexOf("</article>", archived.indexOf(`id="item-${n}"`)))
+    .match(/value="(\w+)"[^>]*aria-pressed="true"/)?.[1];
+  expect([pressed(1), pressed(2)]).toEqual(["down", "up"]);
+  expect(plain(archived)).toContain("More gravel racing.");
+
+  const [form] = paths(await dealsOf(app, OWNER), /\/vote$/);
+  await post(app, form!, { vote: "up" }, OWNER);
+  // Opening it again changes nothing.
+  build({ db, now: DEALS_DAY });
+
+  const prompt = await revisionPrompt(db);
+  expect(prompt).toContain("👎 Harbour bridge opens to cyclists (Lakeside, 2026-11-30)");
+  expect(prompt).toContain("👍 Sprinter wins the opening stage (Cycling, 2026-11-30)");
+  expect(prompt).toContain("Opened: Sprinter wins the opening stage (Cycling, 2026-11-30), 2 times");
+  expect(prompt).toContain("Note (2026-11-30): More gravel racing.");
+  expect(prompt).toContain("👍 Deal: Braun Series 9 PRO 9467cc · 186,75 € · Notino.fi (2026-12-01)");
+});
