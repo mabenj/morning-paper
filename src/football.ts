@@ -2,7 +2,8 @@
 // scores from the same, and the games Claude picks from them.
 // Kickoffs, teams, competitions and scores come from the sources only; Claude only chooses which Fixtures show and why.
 import type { Feeds } from "./app";
-import { dayOf } from "./dates";
+import { clockTime, dayOf } from "./dates";
+import { errorText, readAll } from "./feeds";
 
 /**
  * A game from the football Feed. `kickoff` is an ISO moment; `stage` and `notes` say where in the competition it stands.
@@ -63,33 +64,25 @@ const OFF = new Set(["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_ABANDONED"])
 /** `YYYYMMDD`, as ESPN's `dates` takes it. */
 const compact = (day: Date) => dayOf(day).replaceAll("-", "");
 
-const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 /**
  * The games on each league's ESPN scoreboard for `days`. `unread` are the leagues of which a day before `today` failed;
  * `error` says why when every scoreboard failed.
  */
 async function espnGames(feeds: Feeds, days: string[], today: string, problems: string[]) {
   const requests = LEAGUES.flatMap((league) => days.map((day) => ({ league, day })));
-  const answers = await Promise.all(
-    requests.map(async ({ league, day }) => {
-      try {
-        const response = await feeds.get(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return { league, board: (await response.json()) as Scoreboard };
-      } catch (error) {
-        return { league, day, error: why(error) };
-      }
-    }),
-  );
-  const failed = answers.flatMap((a) => ("error" in a ? [`${a.league} ${a.day}: ${a.error}`] : []));
-  const error = failed.length === answers.length ? failed[0]!.replace(/^\S+ \S+: /, "") : null;
-  if (failed.length && !error) problems.push(`Football: some scoreboards failed (${failed.join("; ")})`);
+  const { answers, failed, none } = await readAll(requests, async ({ league, day }) => {
+    const response = await feeds.get(`https://site.api.espn.com/apis/site/v2/sports/soccer/${league}/scoreboard?dates=${day}`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return (await response.json()) as Scoreboard;
+  });
+  const error = none ? failed[0]!.why : null;
+  if (failed.length && !none) {
+    problems.push(`Football: some scoreboards failed (${failed.map(({ request, why }) => `${request.league} ${request.day}: ${why}`).join("; ")})`);
+  }
 
-  const games = answers.flatMap((answer) => {
-    if (!("board" in answer)) return [];
-    const competition = answer.board.leagues?.[0]?.name?.trim() ?? answer.league;
-    return (answer.board.events ?? []).flatMap((event): Game[] => {
+  const games = answers.flatMap(({ request: { league }, answer: board }) => {
+    const competition = board.leagues?.[0]?.name?.trim() ?? league;
+    return (board.events ?? []).flatMap((event): Game[] => {
       const game = event.competitions?.[0];
       const side = (where: "home" | "away") => game?.competitors.find((c) => c.homeAway === where);
       const [home, away] = [side("home"), side("away")];
@@ -99,7 +92,7 @@ async function espnGames(feeds: Feeds, days: string[], today: string, problems: 
       const shootout = home.shootoutScore != null && away.shootoutScore != null ? `${home.shootoutScore}–${away.shootoutScore} pens` : null;
       return [{
         fixture: {
-          id: event.id, league: answer.league, kickoff: event.date, home: home.team.displayName.trim(), away: away.team.displayName.trim(),
+          id: event.id, league, kickoff: event.date, home: home.team.displayName.trim(), away: away.team.displayName.trim(),
           competition, stage: stage && stage !== competition ? stage : null,
           notes: (game.notes ?? []).flatMap((n) => (n.headline?.trim() ? [n.headline.trim()] : [])),
         },
@@ -111,7 +104,7 @@ async function espnGames(feeds: Feeds, days: string[], today: string, problems: 
       }];
     });
   });
-  return { games, error, unread: new Set(answers.flatMap((a) => ("error" in a && a.day !== today ? [a.league] : []))) };
+  return { games, error, unread: new Set(failed.flatMap(({ request }) => (request.day !== today ? [request.league] : []))) };
 }
 
 /** Veikkausliiga's games of the season, from FotMob. */
@@ -146,7 +139,7 @@ export async function readFixtures(feeds: Feeds, now: Date, problems: string[], 
   const days = [...(withResults ? [day(-2)] : []), day(-1), now].map(compact);
   const [espn, fotmob] = await Promise.all([
     espnGames(feeds, days, compact(now), problems),
-    fotmobGames(feeds).then((games) => ({ games, error: null }), (error) => ({ games: [], error: why(error) })),
+    fotmobGames(feeds).then((games) => ({ games, error: null }), (error) => ({ games: [], error: errorText(error) })),
   ]);
   if (espn.error && fotmob.error) throw new Error(`ESPN: ${espn.error}; FotMob: ${fotmob.error}`);
   if (espn.error) problems.push(`Football: ESPN failed (${espn.error})`);
@@ -225,7 +218,7 @@ const SCORES_UNREAD = "Some of yesterday's scores couldn't be read.";
 export const scoreLine = (s: Score) => `${s.home} ${s.goals[0]}–${s.goals[1]} ${s.away}${s.after ? ` (${s.after})` : ""}`;
 
 /** A kickoff in local time: "19:00". */
-export const kickoffTime = (iso: string) => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+export const kickoffTime = (iso: string) => clockTime(new Date(iso));
 
 /** A Fixture on one line, as the prompt and the Dry-run give it. */
 export const fixtureLine = (f: Fixture) =>

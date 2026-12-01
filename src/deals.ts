@@ -1,6 +1,7 @@
 // The deals Feed: the fresh threads of io-tech's "Hyvät tarjoukset" forums, from their RSS, for Claude to pick Deals from.
 import type { Feeds } from "./app";
-import { DAY_MS, dayOf, shortDate } from "./dates";
+import { clockTime, DAY_MS, dayOf, shortDate } from "./dates";
+import { readAll } from "./feeds";
 
 /** A forum thread from the deals Feed. `latest` is its latest post's time; the RSS doesn't give the thread's start. */
 export type DealThread = { id: string; forum: string; title: string; url: string; latest: string; replies: number; opening: string };
@@ -68,24 +69,17 @@ function threadsOf(rss: string, forum: string): DealThread[] {
  * Throws when no forum could be read.
  */
 export async function readDealThreads(feeds: Feeds, now: Date, problems: string[]) {
-  const answers = await Promise.all(
-    FORUMS.map(async ({ path, label }) => {
-      try {
-        const response = await feeds.get(`https://bbs.io-tech.fi/forums/${path}/index.rss?order=post_date`);
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return { threads: threadsOf(await response.text(), label) };
-      } catch (error) {
-        return { error: `${label}: ${error instanceof Error ? error.message : String(error)}` };
-      }
-    }),
-  );
-  const failed = answers.flatMap((a) => (a.error ? [a.error] : []));
-  if (failed.length === answers.length) throw new Error(failed[0]!.replace(/^\S+: /, ""));
-  if (failed.length) problems.push(`Deals: some forums failed (${failed.join("; ")})`);
+  const { answers, failed, none } = await readAll(FORUMS, async ({ path, label }) => {
+    const response = await feeds.get(`https://bbs.io-tech.fi/forums/${path}/index.rss?order=post_date`);
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    return threadsOf(await response.text(), label);
+  });
+  if (none) throw new Error(failed[0]!.why);
+  if (failed.length) problems.push(`Deals: some forums failed (${failed.map(({ request, why }) => `${request.label}: ${why}`).join("; ")})`);
 
   const since = now.getTime() - FRESH_MS;
   const byId = new Map<string, DealThread>();
-  for (const thread of answers.flatMap((a) => a.threads ?? [])) {
+  for (const thread of answers.flatMap((a) => a.answer)) {
     if (!byId.has(thread.id) && !PINNED.includes(thread.id) && Date.parse(thread.latest) >= since) byId.set(thread.id, thread);
   }
   return [...byId.values()].sort((a, b) => b.latest.localeCompare(a.latest));
@@ -94,9 +88,8 @@ export async function readDealThreads(feeds: Feeds, now: Date, problems: string[
 /** A thread on one line for the prompt, with its opening post under it. */
 export function threadLines(t: DealThread) {
   const latest = new Date(t.latest);
-  const time = latest.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
   const replies = `${t.replies} ${t.replies === 1 ? "reply" : "replies"}`;
-  return `[${t.forum}] ${t.title} ${t.url} (latest post ${shortDate(dayOf(latest))} ${time}, ${replies})\n  ${t.opening}`;
+  return `[${t.forum}] ${t.title} ${t.url} (latest post ${shortDate(dayOf(latest))} ${clockTime(latest)}, ${replies})\n  ${t.opening}`;
 }
 
 /**

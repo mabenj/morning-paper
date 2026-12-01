@@ -24,6 +24,7 @@ export const shortDayDate = (date: string) => words(noon(date), { weekday: "shor
 
 /** A moment's local day: "Sunday 14 March 2027". */
 export const localDay = (moment: Date) => words(moment, { ...LONG, year: "numeric" });
+/** A moment's local time on the clock: "07:40". */
+export const clockTime = (moment: Date) => moment.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
 /** A moment's local day and time: "Sunday 14 March 2027, 07:40". */
-export const localDayAndTime = (moment: Date) =>
-  `${localDay(moment)}, ${moment.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+export const localDayAndTime = (moment: Date) => `${localDay(moment)}, ${clockTime(moment)}`;
