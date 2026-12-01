@@ -136,6 +136,21 @@ test("a Deal an earlier paper showed is dropped, and Claude is told which Deals 
   expect(requests[0]!.prompt).toContain(`<earlier-deals>\n- Braun Series 9 PRO 9467cc · 186,75 € · Notino.fi ${BRAUN.url} (1 Dec)\n</earlier-deals>`);
 });
 
+test("a Deal given twice in one run is shown once, and the job says the second was dropped", async () => {
+  const again = { ...BRAUN, why: "Still cheap", url: BRAUN.url.replace(/\/$/, "/page-2") };
+  const engine = fakeEngine(recordedRun((run) => {
+    run.found.push(again.url);
+    Object.assign(run.output as object, { deals: [BRAUN, again] });
+  })).engine;
+  const { app, output } = build({ engine, feeds: recordedFeeds().feeds, now: DEALS_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+
+  const text = plain((await page(app)).html);
+  expect(text.match(/Braun Series 9/g)).toHaveLength(1);
+  expect(text).not.toContain("Still cheap");
+  expect(output()).toContain(`Dropped Deal: Braun Series 9 PRO 9467cc (${again.url}): the same deal as one above`);
+});
+
 test("Deals don't count toward the Items: a run with too few Items makes no paper whatever its Deals", async () => {
   const engine = fakeEngine(recordedRun((run) => {
     const items = (run.output as { items: unknown[] }).items;

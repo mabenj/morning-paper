@@ -66,7 +66,7 @@ export type DroppedDeal = { deal: Partial<Deal>; reason: string };
 
 /**
  * Keeps the Deals in the deal shape that link to io-tech, with a link the deals Feed gave (`given`) or the run saw,
- * and that no earlier paper showed.
+ * that no earlier paper showed, and that aren't the same deal as one kept before them.
  */
 export function checkDeals(run: EngineRun, given: string[], shown: ShownDeal[]): { kept: Deal[]; dropped: DroppedDeal[] } {
   const shownOn = new Map(shown.map(({ date, deal }) => [dealKey(deal.url), date]));
@@ -74,6 +74,7 @@ export function checkDeals(run: EngineRun, given: string[], shown: ShownDeal[]):
   const urls = seen(run);
   for (const url of given) urls.add(normal(url) ?? url);
   const kept: Deal[] = [];
+  const keptKeys = new Set<string>();
   const dropped: DroppedDeal[] = [];
   for (const raw of Array.isArray(deals) ? deals : []) {
     const deal = raw as Deal;
@@ -84,9 +85,12 @@ export function checkDeals(run: EngineRun, given: string[], shown: ShownDeal[]):
       dropped.push({ deal, reason: "not a link to io-tech's forums" });
     } else if (shownOn.has(key)) {
       dropped.push({ deal, reason: `shown in the paper of ${shownOn.get(key)}` });
+    } else if (keptKeys.has(key)) {
+      dropped.push({ deal, reason: "the same deal as one above" });
     } else if (!urls.has(normal(deal.url)!)) {
       dropped.push({ deal, reason: "not found or fetched in this run, nor given by the deals Feed" });
     } else {
+      keptKeys.add(key);
       kept.push(Object.fromEntries(DEAL_FIELDS.map((f) => [f, deal[f].trim()])) as Deal);
     }
   }
