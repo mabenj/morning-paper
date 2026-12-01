@@ -148,19 +148,35 @@ test("an item's summary is folded away until the reader opens it", async () => {
   expect(html).not.toContain("<details open");
 });
 
-test("the paper is headed by its date, with the widgets straight under it", async () => {
+test("the paper is headed by its date and the day's name days, with the widgets straight under it", async () => {
   const { app } = build();
   await app.job("make-paper");
 
   const { html } = await page(app);
   expect(html).toContain('<h1 class="dateline">Saturday 14 March 2026</h1>');
-  expect(plain(html)).toMatch(/Archive Saturday 14 March 2026 Weather/);
-  expect(html).not.toContain('class="flag"');
+  expect(plain(html)).toMatch(/Archive Saturday 14 March 2026 Nimipäivä: Lehtiö, Lehti Weather/);
+  expect(html).not.toContain("Flag day");
 });
 
-test("a flag day is named under the date", async () => {
+test("a flag day is named under the date, on one line with the day's name days", async () => {
   const { app } = build({ now: new Date("2026-12-06T05:00:00Z") });
   await app.job("make-paper");
 
-  expect(plain((await page(app)).html)).toContain("Sunday 6 December 2026 Flag day · Independence Day");
+  expect(plain((await page(app)).html)).toContain("Sunday 6 December 2026 Flag day · Independence Day · Nimipäivä: Itsenäinen, Vapaa");
+});
+
+test("29 February has its name days too", async () => {
+  const { app } = build({ now: new Date("2028-02-29T05:00:00Z") });
+  await app.job("make-paper");
+
+  expect(plain((await page(app)).html)).toContain("Tuesday 29 February 2028 Nimipäivä: Karkaus, Karkko");
+});
+
+test("without the name-day table the date line has no name days, and the paper is still made", async () => {
+  const { app } = build({ nameDaysFile: "/nonexistent/namedays.json" });
+  expect(await app.job("make-paper")).toBe(0);
+
+  const text = plain((await page(app)).html);
+  expect(text).toMatch(/Archive Saturday 14 March 2026 Weather/);
+  expect(text).not.toContain("Nimipäivä");
 });

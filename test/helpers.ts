@@ -143,6 +143,9 @@ export function recordedFeeds(options: { down?: string[]; answers?: Record<strin
   return { feeds, requested };
 }
 
+/** Made-up name days for a few dates: the real list is under catalogue protection and stays out of the repo. */
+export const NAME_DAYS = new URL("./fixtures/namedays.json", import.meta.url).pathname;
+
 /** Sign-in names: the owner, whose Feedback counts, and another Household member. */
 export const OWNER = "alex";
 export const PARTNER = "sam";
@@ -150,7 +153,7 @@ export const PARTNER = "sam";
 export function build(
   options: {
     engine?: Engine; feeds?: Feeds; now?: Date | (() => Date); seed?: string | null; db?: Database; owner?: string | null;
-    baseUrl?: string | null; login?: StartLogin; tokenFile?: string;
+    baseUrl?: string | null; login?: StartLogin; tokenFile?: string; nameDaysFile?: string;
   } = {},
 ) {
   const lines: string[] = [];
@@ -162,6 +165,7 @@ export function build(
     now: typeof now === "function" ? now : () => now ?? MORNING,
     login: options.login ?? fakeSetupToken().start,
     tokenFile: options.tokenFile ?? freshTokenFile(),
+    nameDaysFile: options.nameDaysFile ?? NAME_DAYS,
     seedProfile: options.seed === undefined ? SEED : options.seed,
     owner: options.owner === undefined ? OWNER : options.owner,
     baseUrl: options.baseUrl === undefined ? "https://news.example" : options.baseUrl,

@@ -8,7 +8,11 @@ import { flagDay } from "./flagdays";
 import { storyPlace } from "./prompt";
 
 /** `lines` is null for a paper made before it had Feed lines. */
-export type PaperView = { id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[] };
+export type PaperView = {
+  id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[];
+  /** The date's name days, looked up when the paper is shown. */
+  nameDays?: string[];
+};
 /** What the owner sees on top of the paper. Null for every other reader. */
 export type OwnerView = {
   votes: Map<number, Vote>;
@@ -39,8 +43,8 @@ button { font: inherit; cursor: pointer; }
 header .date { margin: 0; font-size: 0.85rem; color: var(--muted); }
 header h1 { margin: 0.1rem 0 0; font-size: 1.85rem; line-height: 1.15; letter-spacing: -0.025em; }
 header h1.dateline { font-family: var(--serif); font-size: 2.1rem; font-weight: 700; letter-spacing: -0.01em; }
-header .flag { display: flex; align-items: center; gap: 0.45rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--soft); }
-header .flag svg { flex: none; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
+header .day { display: flex; align-items: center; gap: 0.45rem; margin: 0.35rem 0 0; font-size: 0.85rem; color: var(--soft); }
+header .day svg { flex: none; border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
 header p:not(.date) { margin: 0.4rem 0 0; color: var(--muted); }
 h2 { margin: 1.6rem 0 0; padding-bottom: 0.4rem; font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.06em; }
 .figures { display: grid; grid-template-columns: repeat(3, 1fr); margin: 1.3rem 0 0; border-block: 1px solid var(--line); }
@@ -419,14 +423,22 @@ function sections(items: PaperItem[], ctx: ItemContext) {
 
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
+/** What the calendar says of the paper's date, for the line under it: the flag day and the name days. */
+function dayFacts(paper: PaperView) {
+  const flag = flagDay(paper.date);
+  return [...(flag ? [`Flag day · ${flag}`] : []), ...(paper.nameDays?.length ? [`Nimipäivä: ${paper.nameDays.join(", ")}`] : [])];
+}
+
 /** The paper as plain text, for the dry-run. */
 export function paperText(paper: PaperView) {
   const block = (i: PaperItem) =>
     `* ${i.headline} (${i.source})${i.update ? `\n  Update to: ${i.update.headline} (${i.update.id})` : ""}\n  ${i.summary}\n  Why it matters: ${i.whyItMatters}\n  ${i.url}`;
   const { mustKnow, byTopic } = grouped(paper.items);
   const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
+  const facts = dayFacts(paper);
   return [
     `Morning paper, ${longDate(paper.date)}`,
+    ...(facts.length ? [facts.join(" · ")] : []),
     ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : [])] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
   ].join("\n");
@@ -461,8 +473,8 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
   const thisWeek = owner?.thisWeek
     ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
     : "";
-  const flag = flagDay(paper.date);
-  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${flag ? `<p class="flag">${FLAG}Flag day · ${esc(flag)}</p>` : ""}</header>
+  const facts = dayFacts(paper);
+  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${facts.length ? `<p class="day">${flagDay(paper.date) ? FLAG : ""}${esc(facts.join(" · "))}</p>` : ""}</header>
 ${"roads" in (paper.lines ?? {}) ? widgets(paper.lines!, paper.date === dayOf(now) ? now : null) : feedLines(paper.lines)}
 ${thisWeek}
 ${sections(paper.items, { paperId: paper.id, owner })}
