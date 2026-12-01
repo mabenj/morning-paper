@@ -316,3 +316,53 @@ test("a game decided in extra time says so after its score", async () => {
 
   expect(text).toContain("Yesterday Arsenal 2–2 Manchester City (a.e.t.) English Premier League");
 });
+
+// Veikkausliiga, which ESPN doesn't have, comes from FotMob: the whole season in one answer.
+
+const FOTMOB = "www.fotmob.com";
+/** 06:40 in Helsinki on Sunday 8.11.2026, the day of the recorded Veikkausliiga round. */
+const LEAGUE_DAY = morningOf("2026-11-08");
+
+test("Veikkausliiga's games are among the fixtures Claude picks from, with ids of their own", async () => {
+  const { engine, requests } = fakeEngine();
+  await build({ engine, now: LEAGUE_DAY }).app.job("make-paper");
+
+  expect(requests[0]!.prompt).toContain("[fotmob-6145893] 15:00 HJK v AC Oulu (Veikkausliiga)");
+});
+
+test("a picked Veikkausliiga game shows with FotMob credited, and its final score the next morning", async () => {
+  const feeds = espnByDay({});
+  const picked = await papersOn([{ day: "2026-11-08", picks: [{ id: "fotmob-6145893", reason: "Title decider" }], feeds }]);
+  expect(picked.text).toContain("Football today 15:00 HJK – AC Oulu Veikkausliiga Title decider");
+  expect(picked.text).toContain("Veikkausliiga from FotMob");
+
+  const { text } = await papersOn([
+    { day: "2026-11-08", picks: [{ id: "fotmob-6145893", reason: "Title decider" }], feeds },
+    { day: "2026-11-09", feeds },
+  ]);
+  expect(text).toContain("Yesterday HJK 3–3 AC Oulu Veikkausliiga");
+  expect(text).not.toContain("KuPS");
+  expect(text).toContain("Veikkausliiga from FotMob");
+  expect(text).not.toContain("football fixtures from ESPN");
+});
+
+test("when FotMob fails, ESPN's games are still there to pick and show, and the job says Veikkausliiga failed", async () => {
+  const { engine, requests } = fakeEngine(recordedRun((run) => Object.assign(run.output as object, { picks: [{ id: "401932935", reason: "Holders at home" }] })));
+  const { app, output } = build({ engine, feeds: recordedFeeds({ answers: { [ESPN]: scoreboard("scheduled") }, down: [FOTMOB] }).feeds, now: CUP_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+
+  expect(requests[0]!.prompt).toContain("[401932935] 21:45 Bayern Munich v Hertha Berlin");
+  expect(plain((await page(app)).html)).toContain("Football today 21:45 Bayern Munich – Hertha Berlin German Cup Holders at home");
+  expect(output()).toContain("Football: Veikkausliiga failed (FotMob: HTTP 503)");
+});
+
+test("when FotMob fails the morning after a Veikkausliiga pick, its score is left out with a note", async () => {
+  const { feeds } = recordedFeeds({ down: [FOTMOB] });
+  const { text } = await papersOn([
+    { day: "2026-11-08", picks: [{ id: "fotmob-6145893", reason: "Title decider" }], feeds: espnByDay({}) },
+    { day: "2026-11-09", feeds: { ...feeds, get: async (url) => (new URL(url).hostname === ESPN ? new Response(EMPTY_BOARD) : feeds.get(url)) } },
+  ]);
+
+  expect(text).toContain("Football Yesterday Some of yesterday's scores couldn't be read.");
+  expect(text).not.toContain("HJK");
+});

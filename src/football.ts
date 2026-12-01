@@ -1,9 +1,13 @@
-// The football Feed: the day's Fixtures from ESPN's soccer scoreboards, and the games Claude picks from them.
-// Kickoffs, teams and competitions come from ESPN only; Claude only chooses which Fixtures show and why.
+// The football Feed: the day's Fixtures from ESPN's soccer scoreboards and FotMob's Veikkausliiga, yesterday's final
+// scores from the same, and the games Claude picks from them.
+// Kickoffs, teams, competitions and scores come from the sources only; Claude only chooses which Fixtures show and why.
 import type { Feeds } from "./app";
 import { dayOf } from "./dates";
 
-/** A game from the football Feed. `kickoff` is an ISO moment; `stage` and `notes` say where in the competition it stands. */
+/**
+ * A game from the football Feed. `kickoff` is an ISO moment; `stage` and `notes` say where in the competition it stands.
+ * `league` is the ESPN league's slug, or `veikkausliiga`, whose ids start `fotmob-` so they never meet an ESPN id.
+ */
 export type Fixture = {
   id: string; league: string; kickoff: string; home: string; away: string; competition: string; stage: string | null; notes: string[];
 };
@@ -13,10 +17,11 @@ export type Pick = Fixture & { reason: string | null };
 export type Score = { id: string; kickoff: string; home: string; away: string; competition: string; goals: [string, string]; after: string | null };
 
 export const FOOTBALL_CREDIT = "football fixtures from ESPN";
+export const VEIKKAUSLIIGA_CREDIT = "Veikkausliiga from FotMob";
 
 /**
  * The leagues Claude picks from: the big five, the UEFA club competitions, the major domestic cups, and men's and
- * women's internationals. Veikkausliiga isn't here: ESPN has no data for it.
+ * women's internationals. Veikkausliiga comes from FotMob: ESPN has no data for it.
  */
 const LEAGUES = [
   "eng.1", "esp.1", "ita.1", "ger.1", "fra.1",
@@ -25,6 +30,8 @@ const LEAGUES = [
   "fifa.world", "fifa.worldq.uefa", "fifa.wcq.ply", "uefa.euro", "uefa.euroq", "uefa.nations", "fifa.friendly",
   "fifa.wwc", "fifa.wworldq.uefa", "uefa.weuro", "uefa.w.nations", "fifa.friendly.w",
 ];
+const VEIKKAUSLIIGA = "veikkausliiga";
+const FOTMOB_PREFIX = "fotmob-";
 
 /** ESPN's id for Finland's men's team. The women's team (7536) has the same name, so only the id tells them apart. */
 const FINLAND_MEN = "458";
@@ -40,6 +47,14 @@ type EspnEvent = {
   }[];
 };
 type Scoreboard = { leagues?: { name?: string }[]; events?: EspnEvent[] };
+type FotmobMatch = {
+  id: string | number; home: { name: string }; away: { name: string };
+  status: { utcTime: string; finished?: boolean; cancelled?: boolean; scoreStr?: string };
+};
+type FotmobLeague = { details?: { name?: string }; fixtures?: { allMatches?: FotmobMatch[] } };
+
+/** A game as a source gives it: its Fixture, whether it's called off, whether Finland's men play, and its final score once it has ended. */
+type Game = { fixture: Fixture; off: boolean; finland: boolean; ended: { goals: [string, string]; after: string | null } | null };
 
 /** Games that won't be played on the day aren't Fixtures. */
 const OFF = new Set(["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_ABANDONED"]);
@@ -47,15 +62,10 @@ const OFF = new Set(["STATUS_POSTPONED", "STATUS_CANCELED", "STATUS_ABANDONED"])
 /** `YYYYMMDD`, as ESPN's `dates` takes it. */
 const compact = (day: Date) => dayOf(day).replaceAll("-", "");
 
-/**
- * The day's Fixtures, the Finland men's games, and with `results` the games that ended yesterday. `unread` are the
- * leagues whose scoreboards of yesterday couldn't all be read. Throws when no scoreboard could be read.
- */
-export async function readFixtures(feeds: Feeds, now: Date, problems: string[], { results: withResults = false } = {}) {
-  const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
-  const [today, yesterday] = [dayOf(now), dayOf(day(-1))];
-  // ESPN's days are US Eastern days, so the early hours of a Finnish day are on the scoreboard of the day before.
-  const days = [...(withResults ? [day(-2)] : []), day(-1), now].map(compact);
+const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
+
+/** The games on each league's ESPN scoreboard for `days`. `unread` are the leagues of which a day before `today` failed. */
+async function espnGames(feeds: Feeds, days: string[], today: string, problems: string[]) {
   const requests = LEAGUES.flatMap((league) => days.map((day) => ({ league, day })));
   const answers = await Promise.all(
     requests.map(async ({ league, day }) => {
@@ -64,45 +74,95 @@ export async function readFixtures(feeds: Feeds, now: Date, problems: string[], 
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return { league, board: (await response.json()) as Scoreboard };
       } catch (error) {
-        return { league, day, error: error instanceof Error ? error.message : String(error) };
+        return { league, day, error: why(error) };
       }
     }),
   );
   const failed = answers.flatMap((a) => ("error" in a ? [`${a.league} ${a.day}: ${a.error}`] : []));
   if (failed.length === answers.length) throw new Error(failed[0]!.replace(/^\S+ \S+: /, ""));
   if (failed.length) problems.push(`Football: some scoreboards failed (${failed.join("; ")})`);
-  const unread = new Set(answers.flatMap((a) => ("error" in a && a.day !== compact(now) ? [a.league] : [])));
 
-  const byId = new Map<string, Fixture>();
+  const games = answers.flatMap((answer) => {
+    if (!("board" in answer)) return [];
+    const competition = answer.board.leagues?.[0]?.name?.trim() ?? answer.league;
+    return (answer.board.events ?? []).flatMap((event): Game[] => {
+      const game = event.competitions?.[0];
+      const side = (where: "home" | "away") => game?.competitors.find((c) => c.homeAway === where);
+      const [home, away] = [side("home"), side("away")];
+      if (!game || !home || !away) return [];
+      const stage = game.altGameNote?.trim();
+      const status = event.status?.type;
+      const shootout = home.shootoutScore != null && away.shootoutScore != null ? `${home.shootoutScore}–${away.shootoutScore} pens` : null;
+      return [{
+        fixture: {
+          id: event.id, league: answer.league, kickoff: event.date, home: home.team.displayName.trim(), away: away.team.displayName.trim(),
+          competition, stage: stage && stage !== competition ? stage : null,
+          notes: (game.notes ?? []).flatMap((n) => (n.headline?.trim() ? [n.headline.trim()] : [])),
+        },
+        off: OFF.has(status?.name ?? ""),
+        finland: home.team.id === FINLAND_MEN || away.team.id === FINLAND_MEN,
+        ended: status?.completed
+          ? { goals: [home.score ?? "", away.score ?? ""], after: shootout ?? (status.name === "STATUS_FINAL_AET" ? "a.e.t." : null) }
+          : null,
+      }];
+    });
+  });
+  return { games, unread: new Set(answers.flatMap((a) => ("error" in a && a.day !== today ? [a.league] : []))) };
+}
+
+/** Veikkausliiga's games of the season, from FotMob. */
+async function fotmobGames(feeds: Feeds): Promise<Game[]> {
+  const response = await feeds.get("https://www.fotmob.com/api/data/leagues?id=51");
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const league = (await response.json()) as FotmobLeague;
+  const competition = league.details?.name?.trim() || "Veikkausliiga";
+  return (league.fixtures?.allMatches ?? []).map((match) => {
+    const goals = match.status.scoreStr?.match(/^\s*(\d+)\s*-\s*(\d+)\s*$/);
+    return {
+      fixture: {
+        id: `${FOTMOB_PREFIX}${match.id}`, league: VEIKKAUSLIIGA, kickoff: match.status.utcTime,
+        home: match.home.name.trim(), away: match.away.name.trim(), competition, stage: null, notes: [],
+      },
+      off: match.status.cancelled === true,
+      finland: false,
+      ended: match.status.finished && !match.status.cancelled && goals ? { goals: [goals[1]!, goals[2]!], after: null } : null,
+    };
+  });
+}
+
+/**
+ * The day's Fixtures, the Finland men's games, and with `results` the games that ended yesterday. `unread` are the
+ * leagues whose games of yesterday couldn't all be read. Throws when no ESPN scoreboard could be read; a failed
+ * Veikkausliiga leaves the other leagues' games.
+ */
+export async function readFixtures(feeds: Feeds, now: Date, problems: string[], { results: withResults = false } = {}) {
+  const day = (offset: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
+  const [today, yesterday] = [dayOf(now), dayOf(day(-1))];
+  // ESPN's days are US Eastern days, so the early hours of a Finnish day are on the scoreboard of the day before.
+  const days = [...(withResults ? [day(-2)] : []), day(-1), now].map(compact);
+  const [espn, veikkausliiga] = await Promise.all([
+    espnGames(feeds, days, compact(now), problems),
+    fotmobGames(feeds).catch((error) => (problems.push(`Football: Veikkausliiga failed (FotMob: ${why(error)})`), null)),
+  ]);
+  if (!veikkausliiga) espn.unread.add(VEIKKAUSLIIGA);
+
+  const fixtures = new Map<string, Fixture>();
   const ended = new Map<string, Score>();
   const finland = new Set<string>();
-  for (const answer of answers) {
-    if (!("board" in answer)) continue;
-    const competition = answer.board.leagues?.[0]?.name?.trim() ?? answer.league;
-    for (const event of answer.board.events ?? []) {
-      const game = event.competitions?.[0];
-      const kickoff = new Date(event.date);
-      if (byId.has(event.id) || ended.has(event.id) || !game || Number.isNaN(kickoff.getTime())) continue;
-      const side = (where: "home" | "away") => game.competitors.find((c) => c.homeAway === where);
-      const [home, away] = [side("home"), side("away")];
-      if (!home || !away) continue;
-      const teams = { id: event.id, kickoff: kickoff.toISOString(), home: home.team.displayName.trim(), away: away.team.displayName.trim() };
-      if (home.team.id === FINLAND_MEN || away.team.id === FINLAND_MEN) finland.add(event.id);
-      if (dayOf(kickoff) === yesterday && withResults && event.status?.type?.completed) {
-        const shootout = home.shootoutScore != null && away.shootoutScore != null ? `${home.shootoutScore}–${away.shootoutScore} pens` : null;
-        const after = shootout ?? (event.status.type.name === "STATUS_FINAL_AET" ? "a.e.t." : null);
-        ended.set(event.id, { ...teams, competition, goals: [home.score ?? "", away.score ?? ""], after });
-      }
-      if (dayOf(kickoff) !== today || OFF.has(event.status?.type?.name ?? "")) continue;
-      const stage = game.altGameNote?.trim();
-      byId.set(event.id, {
-        ...teams, league: answer.league, competition, stage: stage && stage !== competition ? stage : null,
-        notes: (game.notes ?? []).flatMap((n) => (n.headline?.trim() ? [n.headline.trim()] : [])),
-      });
+  for (const { fixture, off, finland: finlandPlays, ended: score } of [...espn.games, ...(veikkausliiga ?? [])]) {
+    const kickoff = new Date(fixture.kickoff);
+    if (fixtures.has(fixture.id) || ended.has(fixture.id) || Number.isNaN(kickoff.getTime())) continue;
+    const game = { ...fixture, kickoff: kickoff.toISOString() };
+    if (finlandPlays) finland.add(game.id);
+    if (withResults && score && dayOf(kickoff) === yesterday) {
+      ended.set(game.id, { id: game.id, kickoff: game.kickoff, home: game.home, away: game.away, competition: game.competition, ...score });
     }
+    if (dayOf(kickoff) === today && !off) fixtures.set(game.id, game);
   }
-  const fixtures = [...byId.values()].sort((a, b) => a.kickoff.localeCompare(b.kickoff));
-  return { fixtures, finland, results: [...ended.values()], unread };
+  return {
+    fixtures: [...fixtures.values()].sort((a, b) => a.kickoff.localeCompare(b.kickoff)),
+    finland, results: [...ended.values()], unread: espn.unread,
+  };
 }
 
 /**
@@ -133,16 +193,22 @@ export function choosePicks(answer: unknown, { fixtures, finland }: { fixtures: 
   };
 }
 
-/** The football widget's Feed line: the picked games, then last night's scores, credited to ESPN when there are any. */
+/** The football widget's Feed line: the picked games, then last night's scores, each credited to its source. */
 export function footballLine(picks: Pick[], { scores = [], unread = false }: { scores?: Score[]; unread?: boolean } = {}) {
   const games = picks.map((p) => `  ${fixtureLine(p)}${p.reason ? `: ${p.reason}` : ""}`);
   const missing = unread ? [SCORES_UNREAD] : [];
   const yesterday = [...scores.map((s) => `  ${scoreLine(s)} (${s.competition})`), ...missing.map((m) => `  ${m}`)];
   return {
     text: [...(picks.length ? ["Football today:", ...games] : []), ...(yesterday.length ? ["Football yesterday:", ...yesterday] : [])].join("\n"),
-    credits: picks.length || scores.length ? [FOOTBALL_CREDIT] : [], picks, scores, missing,
+    credits: credits([...picks, ...scores].map((g) => g.id)), picks, scores, missing,
   };
 }
+
+/** The sources the shown games came from, as the footer credits them. */
+const credits = (ids: string[]) => [
+  ...(ids.some((id) => !id.startsWith(FOTMOB_PREFIX)) ? [FOOTBALL_CREDIT] : []),
+  ...(ids.some((id) => id.startsWith(FOTMOB_PREFIX)) ? [VEIKKAUSLIIGA_CREDIT] : []),
+];
 
 const SCORES_UNREAD = "Some of yesterday's scores couldn't be read.";
 
