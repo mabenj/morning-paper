@@ -1,7 +1,7 @@
 // The real wiring: `bun src/main.ts serve | make-paper | dry-run | revise-profile | check-login`. Paths come from the environment.
 import { Database } from "bun:sqlite";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname } from "node:path";
+import { dirname, join } from "node:path";
 import { createApp, type Feeds } from "./app";
 import { claudeCode, setupToken } from "./claude";
 
@@ -9,6 +9,8 @@ const env = process.env;
 const dbPath = env.MORNING_PAPER_DB ?? "data/morning-paper.sqlite";
 const seedPath = env.MORNING_PAPER_SEED ?? "data/seed-profile.txt";
 const tokenFile = env.MORNING_PAPER_TOKEN_FILE ?? "data/claude-token";
+// The name-day table sits beside the database, in the data dir; it is kept out of the repo (see src/namedays.ts).
+const nameDaysFile = join(dirname(dbPath), "namedays.json");
 const port = Number(env.PORT ?? 8080);
 
 /** The weather's place: MORNING_PAPER_LATLON as "lat,lon", named by MORNING_PAPER_PLACE. Anything else is no place. */
@@ -62,6 +64,7 @@ const app = createApp({
   baseUrl: env.MORNING_PAPER_URL || null,
   login: setupToken,
   tokenFile,
+  nameDaysFile,
 });
 
 if (command === "serve") {

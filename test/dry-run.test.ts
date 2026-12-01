@@ -5,6 +5,7 @@ test("the dry-run prints a real paper and saves nothing", async () => {
   const { app, output } = build();
 
   expect(await app.job("dry-run")).toBe(0);
+  expect(output()).toContain("Morning paper, Saturday 14 March 2026\nNimipäivä: Lehtiö, Lehti");
   expect(output()).toContain("MUST-KNOW");
   expect(output()).toContain("Probe returns its first close-up images of the outer moon (Orbit Report)");
   expect(output()).toContain("https://orbitreport.example/missions/probe-first-close-up-outer-moon");

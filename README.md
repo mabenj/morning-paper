@@ -2,7 +2,7 @@
 
 A short daily news paper of about ten items that Claude picks from the web, served as a small Bun app.
 
-Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with its date (and the flag day, if it is one), then the Feed lines as three widgets: the day's weather with the daylight and the roads, a chart of the day's electricity prices, and the Markets. Then come 2–3 Must-know stories, then the rest grouped by Topic. The stories are set in a Times-like serif. Each item shows its headline and why it matters; its summary opens on a tap. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
+Each morning the app gives Claude the date, the reader's Interest profile and the stories the last week's papers covered, and asks for structured items. Claude leaves out what was already covered and brings a story back only as an Update of the earlier item. Claude answers through `claude -p`, with web search and web fetch as its only tools. Any item whose link didn't come up in that run's searches or fetched pages is dropped. The paper opens with its date, the day's Finnish name days and the flag day, if it is one, then the Feed lines as three widgets: the day's weather with the daylight and the roads, a chart of the day's electricity prices, and the Markets. Then come 2–3 Must-know stories, then the rest grouped by Topic. The stories are set in a Times-like serif. Each item shows its headline and why it matters; its summary opens on a tap. Past the first three Must-know items, any more Claude marks go under their Topic instead. The words used here are defined in [CONTEXT.md](CONTEXT.md).
 
 TypeScript on Bun's built-ins only (`Bun.serve`, `bun:sqlite`, `bun test`). No dependencies and no build step.
 
@@ -54,6 +54,8 @@ Items are written in English. An item whose source is in another language the pr
 | `MORNING_PAPER_LATLON` | none | Where the weather line is for, as `lat,lon` (e.g. `60.17,24.94`). Unset, the weather line says there's no forecast; anything but two numbers counts as unset, with a warning when the app starts. |
 | `MORNING_PAPER_PLACE` | none | The place's name, shown at the start of the weather line |
 | `TZ` | the system's | The paper's day is the local date in this time zone. The spot price and the weather cover that day. |
+
+The name days come from `namedays.json` in the data dir, the folder `MORNING_PAPER_DB` is in. It maps each date, 29 February included, to its Finnish names in the almanac's order: `{"01-01": [], "01-02": ["…"], "01-03": ["…", "…"], …}`. New Year's Day, 29 February and Christmas Day have no names in the Finnish calendar, so their lists are empty. The list is the University of Helsinki almanac office's (Almanakkatoimisto), which is under catalogue protection: publishing more than two weeks of it takes a licence, so it is kept out of this repo and the owner supplies the file. Without it, or for a date it doesn't have, the paper just shows no name days.
 
 Every run of `claude -p` uses Claude Opus 5.5 at effort high, runs from an empty directory, and has MCP servers, skills, plugins, hooks and CLAUDE.md switched off. A run takes a few minutes. Claude Code reports its cost at API prices, roughly $1 a paper, and the paper shows that figure in its footer. On a Claude plan login, the run uses the plan's allowance instead and isn't billed.
 
@@ -130,11 +132,11 @@ This makes one real paper and uses one paper's worth of allowance. It prints the
 bun test
 ```
 
-The tests build the whole app with the engine, `claude setup-token` and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. The fake feeds replay responses recorded from the real sources on 28.11.2026 (`test/fixtures/feeds/`, coordinates changed), with a source made to fail per test. A rejected login replays `test/fixtures/login-rejected.stream.jsonl` and `not-logged-in.stream.jsonl`, trimmed recordings of real runs with a bad token and with none. Running them costs nothing: no network, no Claude.
+The tests build the whole app with the engine, `claude setup-token` and the clock faked, on an in-memory SQLite, and drive it through HTTP requests and the jobs. The fake engine replays a recorded `claude -p` stream (`test/fixtures/paper-run.stream.jsonl`, invented content in the real event shapes), adjusted per test. The fake feeds replay responses recorded from the real sources on 28.11.2026 (`test/fixtures/feeds/`, coordinates changed), with a source made to fail per test. A rejected login replays `test/fixtures/login-rejected.stream.jsonl` and `not-logged-in.stream.jsonl`, trimmed recordings of real runs with a bad token and with none. The name days come from a small made-up table (`test/fixtures/namedays.json`). Running them costs nothing: no network, no Claude.
 
 ## Docker
 
-The `Dockerfile` builds an image with Bun and a pinned Claude Code CLI. It expects a volume at `/data`, writable by uid 1000, holding the database, the seed profile, the token file and Claude Code's config dir. Every path can be overridden with the variables above.
+The `Dockerfile` builds an image with Bun and a pinned Claude Code CLI. It expects a volume at `/data`, writable by uid 1000, holding the database, the seed profile, the token file, the name-day table and Claude Code's config dir. Every path can be overridden with the variables above.
 
 ```sh
 docker build -t morning-paper .
