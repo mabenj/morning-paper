@@ -10,6 +10,8 @@ The words this app uses for what it does. Code, tests and docs use these terms w
 
 **Must-know**: the 2–3 biggest stories in the reader's country and the world that day, picked on breadth of coverage whatever the Interest profile says. They open the paper, and learning never changes how they are chosen.
 
+**Name day**: a Finnish first name's day in the calendar, from the University of Helsinki almanac office's (Almanakkatoimisto) list of Finnish names. The day's name days sit under the Paper's date, on one line with the flag day when there is one ("Nimipäivä: Oskari, Oskar"). The list is under catalogue protection, so it isn't in the repo: the owner keeps it as `namedays.json` in the data dir, beside the database. Without it, the date line just has no name days.
+
 **Feed line**: one of the lines that open a Paper, above the Must-know items: the day's weather, the roads around the place, the electricity spot price, and the Markets strip (OMX Helsinki 25, S&P 500, Nasdaq, STOXX 600 and EUR/USD at the previous close). The page draws them as three widgets (weather with the roads, an electricity chart, the Markets); the dry-run prints them in full. Its figures come from a **Feed**, a free data source, and never from Claude. A Feed that fails leaves its line out and says so; it never stops the Paper.
 
 **Item**: one story in a Paper: headline, source name, a 2–3 sentence summary, one line on why it matters, and the link to the article. Its text is in English, or in its source's language when the Interest profile says the reader reads that language. Its link must be one the run actually found or fetched, or the Item is dropped.
