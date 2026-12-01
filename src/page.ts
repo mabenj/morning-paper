@@ -6,13 +6,14 @@ import type { LoginOutcome, TokenDates } from "./login";
 import { dateWithoutYear, dayOf, localDay, localDayAndTime, longDate, shortDate, shortDayDate } from "./dates";
 import { flagDay } from "./flagdays";
 import { kickoffTime, scoreLine } from "./football";
-import { dealTitle } from "./deals";
+import { dealTitle, type PaperDeals } from "./deals";
 import { storyPlace } from "./prompt";
 
-/** `lines` is null for a paper made before it had Feed lines. */
+/** `lines` is null for a paper made before it had Feed lines. `deals` is null when the deal forums couldn't be read, and absent before the Deals. */
 export type PaperView = {
   id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[];
-  /** The date's name days, looked up when the paper is shown. */
+  deals?: PaperDeals | null;
+  /** The date's name days, kept with the paper when it's made; papers made before that have none. */
   nameDays?: string[];
 };
 /** What the owner sees on top of the paper. Null for every other reader. */
@@ -375,8 +376,8 @@ ${football(lines.football)}
 </div>`;
 }
 
-const credits = (lines: FeedLines | null) => {
-  const all = lines ? Object.values(lines).flatMap((line) => line?.credits ?? []) : [];
+const credits = ({ lines, deals }: PaperView) => {
+  const all = [...(lines ? Object.values(lines).flatMap((line) => line?.credits ?? []) : []), ...(deals?.credits ?? [])];
   return all.length ? `Data: ${all.join(" · ")}` : "";
 };
 
@@ -465,23 +466,23 @@ function sections(items: PaperItem[], ctx: ItemContext) {
  * The Deals widget at the foot of the paper, each Deal linking to its io-tech thread through the app, which counts the owner's opens.
  * Absent when there are none; a note when the Feed failed.
  */
-function dealsWidget(line: FeedLine | null | undefined, ctx: ItemContext) {
-  if (line === null) return `<section class="deals" aria-label="Deals"><h2>Deals</h2><p class="tile-none">The deal forums couldn't be read this morning.</p></section>`;
-  if (!line?.deals?.length) return "";
-  const deals = line.deals.map((d, position) => {
+function dealsWidget(deals: PaperDeals | null | undefined, ctx: ItemContext) {
+  if (deals === null) return `<section class="deals" aria-label="Deals"><h2>Deals</h2><p class="tile-none">The deal forums couldn't be read this morning.</p></section>`;
+  if (!deals?.deals.length) return "";
+  const items = deals.deals.map((d, position) => {
     const base = ctx.paperId === undefined ? null : `/papers/${ctx.paperId}/deals/${position}`;
     const buttons = ctx.owner && base ? voteForm(base, ctx.owner.dealVotes.get(position)) : "";
     return `<li id="deal-${position + 1}"><a href="${base ? `${base}/open` : esc(d.url)}" rel="noopener noreferrer">${esc(dealTitle(d))}</a>${d.why ? `<p>${esc(d.why)}</p>` : ""}${buttons}</li>`;
   });
-  return `<section class="deals" aria-label="Deals"><h2>Deals</h2><ul>${deals.join("")}</ul></section>`;
+  return `<section class="deals" aria-label="Deals"><h2>Deals</h2><ul>${items.join("")}</ul></section>`;
 }
 
 const cost = (usd: number | null) => (usd === null ? "" : `This paper's run cost $${usd.toFixed(2)} at API prices.`);
 
-/** What the calendar says of the paper's date, for the line under it: the flag day and the name days. */
+/** What the calendar says of the paper's date, for the line under it: the flag day, if it is one, and the name days. */
 function dayFacts(paper: PaperView) {
   const flag = flagDay(paper.date);
-  return [...(flag ? [`Flag day · ${flag}`] : []), ...(paper.nameDays?.length ? [`Nimipäivä: ${paper.nameDays.join(", ")}`] : [])];
+  return { flag, facts: [...(flag ? [`Flag day · ${flag}`] : []), ...(paper.nameDays?.length ? [`Nimipäivä: ${paper.nameDays.join(", ")}`] : [])] };
 }
 
 /** The football widget as the dry-run prints it: the games and scores, a note when the Feed failed, nothing when it has none. */
@@ -489,8 +490,8 @@ const footballText = (line: FeedLine | null | undefined) =>
   line === null ? ["Football: no fixtures this morning."] : line?.picks?.length || line?.scores?.length || line?.missing?.length ? [line.text] : [];
 
 /** The Deals as the dry-run prints them, after the items: a note when the Feed failed, nothing when there are none. */
-const dealsText = (line: FeedLine | null | undefined) =>
-  line === null ? ["", "Deals: the deal forums couldn't be read this morning."] : line?.deals?.length ? ["", line.text] : [];
+const dealsText = (deals: PaperDeals | null | undefined) =>
+  deals === null ? ["", "Deals: the deal forums couldn't be read this morning."] : deals?.deals.length ? ["", deals.text] : [];
 
 /** The paper as plain text, for the dry-run. */
 export function paperText(paper: PaperView) {
@@ -498,13 +499,13 @@ export function paperText(paper: PaperView) {
     `* ${i.headline} (${i.source})${i.update ? `\n  Update to: ${i.update.headline} (${i.update.id})` : ""}\n  ${i.summary}\n  Why it matters: ${i.whyItMatters}\n  ${i.url}`;
   const { mustKnow, byTopic } = grouped(paper.items);
   const groups: [string, PaperItem[]][] = [["Must-know", mustKnow], ...byTopic];
-  const facts = dayFacts(paper);
+  const { facts } = dayFacts(paper);
   return [
     `Morning paper, ${longDate(paper.date)}`,
     ...(facts.length ? [facts.join(" · ")] : []),
     ...(paper.lines ? ["", ...lineTexts(paper.lines), ...(paper.lines.roads ? [paper.lines.roads.text] : []), ...footballText(paper.lines.football)] : []),
     ...groups.filter(([, list]) => list.length).map(([name, list]) => `\n${name.toUpperCase()}\n${list.map(block).join("\n\n")}`),
-    ...dealsText(paper.lines?.deals),
+    ...dealsText(paper.deals),
   ].join("\n");
 }
 
@@ -537,14 +538,14 @@ export function renderPaper(paper: PaperView | null, latest: string | null = nul
   const thisWeek = owner?.thisWeek
     ? `<section class="this-week"><h2>Your profile this week</h2><p>${esc(owner.thisWeek)} <a href="/profile">See the profile</a></p></section>\n`
     : "";
-  const facts = dayFacts(paper);
-  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${facts.length ? `<p class="day">${flagDay(paper.date) ? FLAG : ""}${esc(facts.join(" · "))}</p>` : ""}</header>
+  const { flag, facts } = dayFacts(paper);
+  return page(`<header><h1 class="dateline">${esc(longDate(paper.date))}</h1>${facts.length ? `<p class="day">${flag ? FLAG : ""}${esc(facts.join(" · "))}</p>` : ""}</header>
 ${"roads" in (paper.lines ?? {}) ? widgets(paper.lines!, paper.date === dayOf(now) ? now : null) : feedLines(paper.lines)}
 ${thisWeek}
 ${sections(paper.items, { paperId: paper.id, owner })}
-${dealsWidget(paper.lines?.deals, { paperId: paper.id, owner })}
+${dealsWidget(paper.deals, { paperId: paper.id, owner })}
 ${owner && paper.id !== undefined ? noteBox(paper.id, owner.notes) + VOTE_SCRIPT + PROFILE_LINK : ""}
-<footer><p>${esc(credits(paper.lines))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);
+<footer><p>${esc(credits(paper))}</p><p>${esc(cost(paper.costUsd))}</p></footer>`);
 }
 
 const PROFILE_LINK = `\n<p><a href="/profile">Your Interest profile and how it changed</a></p>`;

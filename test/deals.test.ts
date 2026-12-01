@@ -115,6 +115,42 @@ test("a Deal linked from a pinned thread's page the run fetched is kept", async 
   expect(plain((await page(app)).html)).toContain("Deals Sony WH-1000XM6 · 279 € · Gigantti Fifty replies in an hour");
 });
 
+/** The recorded run having fetched a pinned thread's page with posts linking `posts`, and Claude giving `deals`. */
+const fetchedPinnedPage = (posts: string[], deals: DealAnswer[]) =>
+  fakeEngine(recordedRun((run) => {
+    run.fetched.push({ url: PINNED_PAGE, ok: true, text: posts.map((p) => `Tarjousbotti: ${p}`).join("\n") });
+    Object.assign(run.output as object, { deals });
+  })).engine;
+const PINNED_PAGE = "https://bbs.io-tech.fi/threads/hyvat-tekniikkatarjoukset.354489/page-63";
+
+test("two deals posted on the same page of a pinned thread are two Deals, whichever days they're shown", async () => {
+  const sony = { ...BRAUN, product: "Sony WH-1000XM6", url: `${PINNED_PAGE}#post-19572600` };
+  const lego = { ...BRAUN, product: "LEGO Titanic", url: `${PINNED_PAGE}#post-19572611` };
+  const db = new Database(":memory:");
+  await build({ db, engine: fetchedPinnedPage([sony.url], [sony]), feeds: recordedFeeds().feeds, now: DEALS_DAY }).app.job("make-paper");
+
+  const nextDay = build({ db, engine: fetchedPinnedPage([sony.url, lego.url], [lego]), feeds: recordedFeeds().feeds, now: new Date("2026-12-02T04:40:00Z") });
+  await nextDay.app.job("make-paper");
+  expect(plain((await page(nextDay.app)).html)).toContain("Deals LEGO Titanic");
+  expect(nextDay.output()).not.toContain("Dropped Deal");
+});
+
+test("a Deal linking to a pinned thread's latest page, or a page of it with no post, is dropped, and Claude is asked for the post", async () => {
+  const latest = { ...BRAUN, product: "Whatever is newest", url: "https://bbs.io-tech.fi/threads/354489/latest" };
+  const bare = { ...BRAUN, product: "A page of deals", url: PINNED_PAGE };
+  const { engine, requests } = fakeEngine(recordedRun((run) => {
+    run.fetched.push({ url: latest.url, ok: true, text: "Tarjousbotti" }, { url: bare.url, ok: true, text: "Tarjousbotti" });
+    Object.assign(run.output as object, { deals: [latest, bare] });
+  }));
+  const { app, output } = build({ engine, feeds: recordedFeeds().feeds, now: DEALS_DAY });
+  await app.job("make-paper");
+
+  expect(plain((await page(app)).html)).not.toContain("Deals");
+  expect(output()).toContain(`Dropped Deal: Whatever is newest (${latest.url}): a pinned thread's page, not the deal's post`);
+  expect(output()).toContain(`Dropped Deal: A page of deals (${bare.url}): a pinned thread's page, not the deal's post`);
+  expect(requests[0]!.prompt).toContain("link to its post");
+});
+
 test("a Deal an earlier paper showed is dropped, and Claude is told which Deals were shown", async () => {
   const db = new Database(":memory:");
   await build({ db, engine: dealing(BRAUN), feeds: recordedFeeds().feeds, now: DEALS_DAY }).app.job("make-paper");
@@ -134,6 +170,21 @@ test("a Deal an earlier paper showed is dropped, and Claude is told which Deals 
   expect(text).not.toContain("Braun");
   expect(nextDay.output()).toContain(`Dropped Deal: Braun Series 9 PRO 9467cc (${BRAUN.url.replace(/\/$/, "/page-2#post-19572509")}): shown in the paper of 2026-12-01`);
   expect(requests[0]!.prompt).toContain(`<earlier-deals>\n- Braun Series 9 PRO 9467cc · 186,75 € · Notino.fi ${BRAUN.url} (1 Dec)\n</earlier-deals>`);
+});
+
+test("a Deal given twice in one run is shown once, and the job says the second was dropped", async () => {
+  const again = { ...BRAUN, why: "Still cheap", url: BRAUN.url.replace(/\/$/, "/page-2") };
+  const engine = fakeEngine(recordedRun((run) => {
+    run.found.push(again.url);
+    Object.assign(run.output as object, { deals: [BRAUN, again] });
+  })).engine;
+  const { app, output } = build({ engine, feeds: recordedFeeds().feeds, now: DEALS_DAY });
+  expect(await app.job("make-paper")).toBe(0);
+
+  const text = plain((await page(app)).html);
+  expect(text.match(/Braun Series 9/g)).toHaveLength(1);
+  expect(text).not.toContain("Still cheap");
+  expect(output()).toContain(`Dropped Deal: Braun Series 9 PRO 9467cc (${again.url}): the same deal as one above`);
 });
 
 test("Deals don't count toward the Items: a run with too few Items makes no paper whatever its Deals", async () => {

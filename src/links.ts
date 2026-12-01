@@ -66,27 +66,34 @@ export type DroppedDeal = { deal: Partial<Deal>; reason: string };
 
 /**
  * Keeps the Deals in the deal shape that link to io-tech, with a link the deals Feed gave (`given`) or the run saw,
- * and that no earlier paper showed.
+ * that no earlier paper showed, and that aren't the same deal as one kept before them.
  */
 export function checkDeals(run: EngineRun, given: string[], shown: ShownDeal[]): { kept: Deal[]; dropped: DroppedDeal[] } {
-  const shownOn = new Map(shown.map(({ date, deal }) => [dealKey(deal.url), date]));
+  const shownOn = new Map(shown.flatMap(({ date, deal }) => {
+    const link = dealKey(deal.url);
+    return "key" in link ? [[link.key, date] as const] : [];
+  }));
   const deals = (run.output as { deals?: unknown } | null)?.deals;
   const urls = seen(run);
   for (const url of given) urls.add(normal(url) ?? url);
   const kept: Deal[] = [];
+  const keptKeys = new Set<string>();
   const dropped: DroppedDeal[] = [];
   for (const raw of Array.isArray(deals) ? deals : []) {
     const deal = raw as Deal;
-    const key = deal && typeof deal.url === "string" ? dealKey(deal.url) : null;
-    if (!deal || DEAL_FIELDS.some((f) => typeof deal[f] !== "string") || !deal.product.trim()) {
+    const link = deal && typeof deal.url === "string" ? dealKey(deal.url) : null;
+    if (!deal || !link || DEAL_FIELDS.some((f) => typeof deal[f] !== "string") || !deal.product.trim()) {
       dropped.push({ deal, reason: "not in the deal shape" });
-    } else if (!key) {
-      dropped.push({ deal, reason: "not a link to io-tech's forums" });
-    } else if (shownOn.has(key)) {
-      dropped.push({ deal, reason: `shown in the paper of ${shownOn.get(key)}` });
+    } else if ("unfit" in link) {
+      dropped.push({ deal, reason: link.unfit });
+    } else if (shownOn.has(link.key)) {
+      dropped.push({ deal, reason: `shown in the paper of ${shownOn.get(link.key)}` });
+    } else if (keptKeys.has(link.key)) {
+      dropped.push({ deal, reason: "the same deal as one above" });
     } else if (!urls.has(normal(deal.url)!)) {
       dropped.push({ deal, reason: "not found or fetched in this run, nor given by the deals Feed" });
     } else {
+      keptKeys.add(link.key);
       kept.push(Object.fromEntries(DEAL_FIELDS.map((f) => [f, deal[f].trim()])) as Deal);
     }
   }

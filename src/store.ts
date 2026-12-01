@@ -2,7 +2,7 @@
 import type { Database } from "bun:sqlite";
 import type { Item } from "./app";
 import type { FeedLines } from "./feeds";
-import type { Deal } from "./deals";
+import type { Deal, PaperDeals, ShownDeal } from "./deals";
 import type { PaperView } from "./page";
 
 /** Votes are kept as events: an item's latest vote is the one that stands. */
@@ -35,7 +35,15 @@ export type FeedbackTarget = { item: number } | { deal: number } | null;
 /** One change in the profile log: the seed import, an owner edit or a weekly revision. */
 export type ProfileChange = { at: string; kind: "seed" | "owner" | "revision"; who: string | null; reason: string | null; text: string };
 
-/** A feedback event as SQLite returns it: `mustKnow` is 0 or 1, or null when the item is gone; a Deal is its place and its paper's Feed lines. */
+/**
+ * What the `feed_lines` table keeps of a paper: its Feed lines, and its Deals beside them under `deals`. The Deals
+ * aren't a Feed line; they're kept there because that's where they were first saved.
+ */
+type StoredLines = FeedLines & { deals?: PaperDeals | null };
+/** A paper's `position`th Deal (0-based) from its stored lines. */
+const dealIn = (json: string | null, position: number) => (json ? (JSON.parse(json) as StoredLines).deals?.deals[position] : null) ?? null;
+
+/** A feedback event as SQLite returns it: `mustKnow` is 0 or 1, or null when the item is gone; a Deal is its place and its paper's stored lines. */
 type FeedbackRow = Omit<FeedbackEvent, "mustKnow" | "deal"> & { mustKnow: number | null; dealPosition: number | null; lines: string | null };
 /** An item as SQLite returns it: `mustKnow` is 0 or 1, and the Update's earlier item is in two columns. */
 type ItemRow = Omit<Item, "mustKnow" | "updateOf"> & { mustKnow: number; updateOf: string | null; updateHeadline: string | null };
@@ -64,6 +72,9 @@ function migrate(db: Database) {
   // Added with the Deals: the Deal a vote or open is about, by its place among the paper's Deals. Earlier Feedback is all on items or Notes.
   const feedbackColumns = (db.query("PRAGMA table_info(feedback)").all() as { name: string }[]).map((c) => c.name);
   if (!feedbackColumns.includes("deal")) db.run("ALTER TABLE feedback ADD COLUMN deal INTEGER");
+  // Added with the name days: the day's name days as the paper showed them. Null for the papers made before.
+  const paperColumns = (db.query("PRAGMA table_info(papers)").all() as { name: string }[]).map((c) => c.name);
+  if (!paperColumns.includes("name_days")) db.run("ALTER TABLE papers ADD COLUMN name_days TEXT");
   db.run(`CREATE TABLE IF NOT EXISTS feed_lines (
     paper_id INTEGER PRIMARY KEY REFERENCES papers(id), json TEXT NOT NULL)`);
   // Every change to the Interest profile, with the profile as it was after it.
@@ -79,8 +90,8 @@ export function createStore(db: Database, now: () => Date) {
   /** The paper of a day: the last one made that day. */
   function paperOn(date: string): (PaperView & { id: number }) | null {
     const paper = db
-      .query("SELECT id, date, made_at AS madeAt, cost_usd AS costUsd FROM papers WHERE date = ? ORDER BY id DESC LIMIT 1")
-      .get(date) as { id: number; date: string; madeAt: string; costUsd: number | null } | null;
+      .query("SELECT id, date, made_at AS madeAt, cost_usd AS costUsd, name_days AS nameDays FROM papers WHERE date = ? ORDER BY id DESC LIMIT 1")
+      .get(date) as { id: number; date: string; madeAt: string; costUsd: number | null; nameDays: string | null } | null;
     if (!paper) return null;
     const items = db
       .query(
@@ -89,10 +100,13 @@ export function createStore(db: Database, now: () => Date) {
          FROM items WHERE paper_id = ? ORDER BY position`,
       )
       .all(paper.id) as ItemRow[];
-    const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
+    const stored = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
+    const { deals, ...lines } = stored ? (JSON.parse(stored.json) as StoredLines) : { deals: undefined };
     return {
       ...paper,
-      lines: lines ? (JSON.parse(lines.json) as FeedLines) : null,
+      nameDays: paper.nameDays === null ? undefined : (JSON.parse(paper.nameDays) as string[]),
+      lines: stored ? (lines as FeedLines) : null,
+      deals,
       items: items.map(({ updateOf, updateHeadline, ...item }) => ({
         ...item,
         mustKnow: item.mustKnow === 1,
@@ -144,7 +158,7 @@ export function createStore(db: Database, now: () => Date) {
         .all(since)
         .map((row) => {
           const { dealPosition, lines, ...event } = row as FeedbackRow;
-          const deal = dealPosition === null || !lines ? null : ((JSON.parse(lines) as FeedLines).deals?.deals?.[dealPosition] ?? null);
+          const deal = dealPosition === null ? null : dealIn(lines, dealPosition);
           return { ...event, mustKnow: event.mustKnow === 1, deal };
         });
     },
@@ -160,8 +174,8 @@ export function createStore(db: Database, now: () => Date) {
         const applied = db.query("UPDATE feedback SET applied_at = ? WHERE id = ?");
         for (const id of noteIds) applied.run(paper.madeAt, id);
         const { id } = db
-          .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
-          .get(paper.date, paper.madeAt, paper.costUsd) as { id: number };
+          .query("INSERT INTO papers (date, made_at, cost_usd, name_days) VALUES (?, ?, ?, ?) RETURNING id")
+          .get(paper.date, paper.madeAt, paper.costUsd, paper.nameDays ? JSON.stringify(paper.nameDays) : null) as { id: number };
         const insert = db.query(
           `INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why, language, update_of, update_headline)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -172,7 +186,7 @@ export function createStore(db: Database, now: () => Date) {
             item.language, item.update?.id ?? null, item.update?.headline ?? null,
           ),
         );
-        if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify(paper.lines));
+        if (paper.lines) db.query("INSERT INTO feed_lines (paper_id, json) VALUES (?, ?)").run(id, JSON.stringify({ ...paper.lines, deals: paper.deals }));
       })();
     },
 
@@ -187,6 +201,22 @@ export function createStore(db: Database, now: () => Date) {
     paperDatesBetween(from: string, before: string) {
       return (db.query("SELECT DISTINCT date FROM papers WHERE date >= ? AND date < ? ORDER BY date DESC").all(from, before) as { date: string }[])
         .map((row) => row.date);
+    },
+
+    /**
+     * Every Deal the papers before `date` showed, with its paper's date, newest paper first. A day's paper is its last
+     * one, as on the page. Only the papers with Deals are read, and only their Deals.
+     */
+    shownDeals(before: string): ShownDeal[] {
+      const rows = db
+        .query(
+          `SELECT p.date, json_extract(l.json, '$.deals.deals') AS deals
+           FROM papers p JOIN feed_lines l ON l.paper_id = p.id
+           WHERE p.date < ? AND json_array_length(l.json, '$.deals.deals') > 0 AND p.id IN (SELECT MAX(id) FROM papers GROUP BY date)
+           ORDER BY p.date DESC`,
+        )
+        .all(before) as { date: string; deals: string }[];
+      return rows.flatMap(({ date, deals }) => (JSON.parse(deals) as Deal[]).map((deal) => ({ date, deal })));
     },
 
     /** The latest date before `date` that has a paper. */
@@ -222,7 +252,7 @@ export function createStore(db: Database, now: () => Date) {
     /** The paper's `position`th Deal (0-based), as it showed it. */
     storedDeal(paperId: number, position: number) {
       const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paperId) as { json: string } | null;
-      return (lines && (JSON.parse(lines.json) as FeedLines).deals?.deals?.[position]) ?? null;
+      return dealIn(lines?.json ?? null, position);
     },
 
     record(kind: FeedbackKind, paperId: number, about: FeedbackTarget, who: string, text: string | null = null) {
