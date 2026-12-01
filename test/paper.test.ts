@@ -1,4 +1,7 @@
 import { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { expect, test } from "bun:test";
 import { build, fakeEngine, itemsOf, page, plain, recordedRun } from "./helpers";
 
@@ -179,4 +182,37 @@ test("without the name-day table the date line has no name days, and the paper i
   const text = plain((await page(app)).html);
   expect(text).toMatch(/Archive Saturday 14 March 2026 Weather/);
   expect(text).not.toContain("Nimipäivä");
+});
+
+const TABLES = mkdtempSync(join(tmpdir(), "morning-paper-namedays-"));
+process.on("exit", () => rmSync(TABLES, { recursive: true, force: true }));
+/** A name-day table of its own, naming `names` on 14 March. */
+function nameDaysWith(names: string[]) {
+  const file = join(TABLES, `${names.join("-")}.json`);
+  writeFileSync(file, JSON.stringify({ "03-14": names }));
+  return file;
+}
+
+test("an archived paper shows its name days as they were that day, whatever the table says later", async () => {
+  const db = new Database(":memory:");
+  await build({ db }).app.job("make-paper");
+
+  const later = build({ db, now: new Date("2026-03-20T05:00:00Z"), nameDaysFile: nameDaysWith(["Muutettu"]) }).app;
+  const text = plain((await page(later, "/archive/2026-03-14")).html);
+  expect(text).toContain("Saturday 14 March 2026 Nimipäivä: Lehtiö, Lehti");
+  expect(text).not.toContain("Muutettu");
+});
+
+test("a paper made before name days were kept with it shows the table's", async () => {
+  const db = new Database(":memory:");
+  db.run(`CREATE TABLE papers (id INTEGER PRIMARY KEY, date TEXT NOT NULL, made_at TEXT NOT NULL, cost_usd REAL)`);
+  db.run(`CREATE TABLE items (
+    paper_id INTEGER NOT NULL REFERENCES papers(id), position INTEGER NOT NULL,
+    headline TEXT NOT NULL, source TEXT NOT NULL, url TEXT NOT NULL, topic TEXT NOT NULL,
+    must_know INTEGER NOT NULL, summary TEXT NOT NULL, why TEXT NOT NULL)`);
+  db.run(`INSERT INTO papers VALUES (1, '2026-03-14', '2026-03-14T04:40:00.000Z', 1.1)`);
+  db.run(`INSERT INTO items VALUES (1, 0, 'Harbour bridge opens to cyclists', 'Courier', 'https://courier.example/bridge', 'Lakeside', 0, 'What happened.', 'Why.')`);
+
+  const { app } = build({ db, now: new Date("2026-03-20T05:00:00Z"), nameDaysFile: nameDaysWith(["Ennen", "Nyt"]) });
+  expect(plain((await page(app, "/archive/2026-03-14")).html)).toContain("Saturday 14 March 2026 Nimipäivä: Ennen, Nyt");
 });

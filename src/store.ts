@@ -64,6 +64,9 @@ function migrate(db: Database) {
   // Added with the Deals: the Deal a vote or open is about, by its place among the paper's Deals. Earlier Feedback is all on items or Notes.
   const feedbackColumns = (db.query("PRAGMA table_info(feedback)").all() as { name: string }[]).map((c) => c.name);
   if (!feedbackColumns.includes("deal")) db.run("ALTER TABLE feedback ADD COLUMN deal INTEGER");
+  // Added with the name days: the day's name days as the paper showed them. Null for the papers made before.
+  const paperColumns = (db.query("PRAGMA table_info(papers)").all() as { name: string }[]).map((c) => c.name);
+  if (!paperColumns.includes("name_days")) db.run("ALTER TABLE papers ADD COLUMN name_days TEXT");
   db.run(`CREATE TABLE IF NOT EXISTS feed_lines (
     paper_id INTEGER PRIMARY KEY REFERENCES papers(id), json TEXT NOT NULL)`);
   // Every change to the Interest profile, with the profile as it was after it.
@@ -79,8 +82,8 @@ export function createStore(db: Database, now: () => Date) {
   /** The paper of a day: the last one made that day. */
   function paperOn(date: string): (PaperView & { id: number }) | null {
     const paper = db
-      .query("SELECT id, date, made_at AS madeAt, cost_usd AS costUsd FROM papers WHERE date = ? ORDER BY id DESC LIMIT 1")
-      .get(date) as { id: number; date: string; madeAt: string; costUsd: number | null } | null;
+      .query("SELECT id, date, made_at AS madeAt, cost_usd AS costUsd, name_days AS nameDays FROM papers WHERE date = ? ORDER BY id DESC LIMIT 1")
+      .get(date) as { id: number; date: string; madeAt: string; costUsd: number | null; nameDays: string | null } | null;
     if (!paper) return null;
     const items = db
       .query(
@@ -92,6 +95,7 @@ export function createStore(db: Database, now: () => Date) {
     const lines = db.query("SELECT json FROM feed_lines WHERE paper_id = ?").get(paper.id) as { json: string } | null;
     return {
       ...paper,
+      nameDays: paper.nameDays === null ? undefined : (JSON.parse(paper.nameDays) as string[]),
       lines: lines ? (JSON.parse(lines.json) as FeedLines) : null,
       items: items.map(({ updateOf, updateHeadline, ...item }) => ({
         ...item,
@@ -160,8 +164,8 @@ export function createStore(db: Database, now: () => Date) {
         const applied = db.query("UPDATE feedback SET applied_at = ? WHERE id = ?");
         for (const id of noteIds) applied.run(paper.madeAt, id);
         const { id } = db
-          .query("INSERT INTO papers (date, made_at, cost_usd) VALUES (?, ?, ?) RETURNING id")
-          .get(paper.date, paper.madeAt, paper.costUsd) as { id: number };
+          .query("INSERT INTO papers (date, made_at, cost_usd, name_days) VALUES (?, ?, ?, ?) RETURNING id")
+          .get(paper.date, paper.madeAt, paper.costUsd, paper.nameDays ? JSON.stringify(paper.nameDays) : null) as { id: number };
         const insert = db.query(
           `INSERT INTO items (paper_id, position, headline, source, url, topic, must_know, summary, why, language, update_of, update_headline)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,

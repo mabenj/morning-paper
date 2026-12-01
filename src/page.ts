@@ -12,7 +12,7 @@ import { storyPlace } from "./prompt";
 /** `lines` is null for a paper made before it had Feed lines. */
 export type PaperView = {
   id?: number; date: string; madeAt: string; costUsd: number | null; lines: FeedLines | null; items: PaperItem[];
-  /** The date's name days, looked up when the paper is shown. */
+  /** The date's name days, kept with the paper when it's made; papers made before that have none. */
   nameDays?: string[];
 };
 /** What the owner sees on top of the paper. Null for every other reader. */

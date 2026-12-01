@@ -108,8 +108,9 @@ export function createApp(deps: AppDeps) {
   const login = createLogin({ start: deps.login, tokenFile: deps.tokenFile, now: deps.now });
   if (deps.seedProfile?.trim() && !profile()) setProfile({ kind: "seed", who: null, reason: null, text: deps.seedProfile });
 
-  /** The paper with its date's name days, looked up when it is shown. */
-  const dated = <P extends PaperView>(paper: P | null) => paper && { ...paper, nameDays: nameDays(deps.nameDaysFile, paper.date) };
+  /** The paper with its date's name days: those kept with it, or for a paper made before they were kept, the table's. */
+  const withNameDays = <P extends PaperView>(paper: P | null) =>
+    paper && (paper.nameDays ? paper : { ...paper, nameDays: nameDays(deps.nameDaysFile, paper.date) });
 
   /** The reason of the weekly revision a Monday paper opens with: the latest one in the week before the paper was made. */
   function weeksRevisionReason(paper: PaperView) {
@@ -194,7 +195,8 @@ export function createApp(deps: AppDeps) {
     const deals = dealThreads && checkDeals(run, dealThreads.map((t) => t.url), shown);
     for (const { deal, reason } of deals?.dropped ?? []) deps.print(`Dropped Deal: ${deal?.product} (${deal?.url}): ${reason}`);
     const lines = { ...feeds.lines, football: chosen && footballLine(chosen.picks, scores), deals: deals && dealsLine(deals.kept) };
-    const paper = { date: dayOf(now), madeAt: now.toISOString(), costUsd: run.costUsd, lines, items };
+    const date = dayOf(now);
+    const paper = { date, madeAt: now.toISOString(), costUsd: run.costUsd, nameDays: nameDays(deps.nameDaysFile, date), lines, items };
     return { paper, run, noteIds: notes.map((note) => note.id) };
   }
 
@@ -334,7 +336,7 @@ export function createApp(deps: AppDeps) {
       if (pathname === "/") {
         const today = dayOf(deps.now());
         const paper = store.paperOn(today);
-        return html(renderPaper(dated(paper), store.latestBefore(today), ownerView(paper), deps.now()));
+        return html(renderPaper(withNameDays(paper), store.latestBefore(today), ownerView(paper), deps.now()));
       }
       if (pathname === "/profile") {
         if (!isOwner) return new Response("Only the owner sees the Interest profile.", { status: 403 });
@@ -345,7 +347,7 @@ export function createApp(deps: AppDeps) {
       }
       const date = pathname.match(/^\/archive\/(\d{4}-\d{2}-\d{2})$/)?.[1];
       const paper = date ? store.paperOn(date) : null;
-      return paper ? html(renderPaper(dated(paper), null, ownerView(paper), deps.now())) : notFound;
+      return paper ? html(renderPaper(withNameDays(paper), null, ownerView(paper), deps.now())) : notFound;
     },
 
     /** Every Feedback event, oldest first, with the item it was about; `since` (an ISO timestamp) leaves out older ones. */
@@ -357,7 +359,7 @@ export function createApp(deps: AppDeps) {
       if (name === "revise-profile") return reviseProfile();
       try {
         const { paper, run, noteIds } = await makePaper();
-        if (name === "dry-run") deps.print(paperText(dated(paper)));
+        if (name === "dry-run") deps.print(paperText(paper));
         else store.save(paper, noteIds);
         const what = name === "dry-run" ? "Dry-run, nothing saved" : "Saved";
         deps.print(`${what}: the paper for ${paper.date}, ${paper.items.length} items.`);
