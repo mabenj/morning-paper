@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { readFileSync } from "node:fs";
-import { build, fakeEngine, page, plain, recordedFeeds, recordedRun } from "./helpers";
+import { build, fakeEngine, page, paths, plain, recordedFeeds, recordedRun } from "./helpers";
 
 // The deal forums' times are shown in Finnish time, so these tests read the clock in Helsinki.
 const zone = process.env.TZ;
@@ -21,6 +21,13 @@ const BRAUN: DealAnswer = {
 };
 /** The recorded run, with Claude's Deals added to its answer. */
 const dealing = (...deals: DealAnswer[]) => fakeEngine(recordedRun((run) => Object.assign(run.output as object, { deals }))).engine;
+
+/** Where the first Deal's link on the page lands: it goes through the app, which redirects to the io-tech thread. */
+async function dealLinkLandsOn(app: ReturnType<typeof build>["app"], html: string) {
+  const widget = html.slice(html.indexOf('<section class="deals"'));
+  const [link] = paths(widget, /./);
+  return (await page(app, link!)).location;
+}
 
 /** Makes the day's paper with Claude giving `deals`, and gives the page and the job's output. */
 async function paperDealing(deals: DealAnswer[], options: { feeds?: ReturnType<typeof recordedFeeds>["feeds"]; now?: Date } = {}) {
@@ -61,10 +68,10 @@ test("Claude is asked with the deal threads of the last two days, the pinned thr
 });
 
 test("a Deal shows after the Topics as product, price, store and why, linking to its io-tech thread", async () => {
-  const { html, text } = await paperDealing([BRAUN]);
+  const { app, html, text } = await paperDealing([BRAUN]);
 
   expect(text).toContain("Deals Braun Series 9 PRO 9467cc · 186,75 € · Notino.fi Last year's flagship shaver at its lowest price, and the thread is buying");
-  expect(html).toContain(`href="${BRAUN.url}"`);
+  expect(await dealLinkLandsOn(app, html)).toBe(BRAUN.url);
   expect(text.indexOf("Open source")).toBeLessThan(text.indexOf("Deals Braun"));
   expect(text).toContain("deals from io-tech.fi");
 });
@@ -185,7 +192,7 @@ test("an archived paper shows its Deals as they were, whatever the forums say la
   const later = build({ db, feeds: recordedFeeds({ down: [IOTECH] }).feeds, now: new Date("2026-12-09T04:40:00Z") }).app;
   const { html } = await page(later, "/archive/2026-12-01");
   expect(plain(html)).toContain("Deals Braun Series 9 PRO 9467cc · 186,75 € · Notino.fi Last year's flagship shaver");
-  expect(html).toContain(`href="${BRAUN.url}"`);
+  expect(await dealLinkLandsOn(later, html)).toBe(BRAUN.url);
   expect(plain(html)).toContain("deals from io-tech.fi");
 });
 

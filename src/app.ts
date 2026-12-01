@@ -1,6 +1,6 @@
 // The Morning paper: makes today's paper with the engine, keeps it in the store and serves it, and runs the jobs.
 import type { Database } from "bun:sqlite";
-import { createStore } from "./store";
+import { createStore, type FeedbackTarget } from "./store";
 import { nameDays } from "./namedays";
 import { paperText, renderArchive, renderLogin, renderPaper, renderProfile, type PaperView } from "./page";
 import { checkDeals, checkItems } from "./links";
@@ -210,6 +210,11 @@ export function createApp(deps: AppDeps) {
     );
   }
 
+  /** The item or Deal a Feedback path names, by its place in the paper; null when the paper has none there. */
+  const stored = (what: string, paperId: number, position: number) =>
+    what === "items" ? store.storedItem(paperId, position) : store.storedDeal(paperId, position);
+  const target = (what: string, position: number): FeedbackTarget => (what === "items" ? { item: position } : { deal: position });
+
   /** The page a paper is read on: today's at /, any other in the archive. */
   const pageOf = (date: string) => (date === dayOf(deps.now()) ? "/" : `/archive/${date}`);
 
@@ -244,7 +249,7 @@ export function createApp(deps: AppDeps) {
       const isOwner = deps.owner !== null && user === deps.owner;
       const ownerOnly = new Response("Only the owner can change Claude's login.", { status: 403 });
       const ownerView = (paper: (PaperView & { id: number }) | null) =>
-        isOwner && paper ? { votes: store.votes(paper.id), notes: store.notesOn(paper.id), thisWeek: weeksRevisionReason(paper) } : null;
+        isOwner && paper ? { votes: store.votes(paper.id), dealVotes: store.votes(paper.id, "deals"), notes: store.notesOn(paper.id), thisWeek: weeksRevisionReason(paper) } : null;
 
       if (request.method === "POST") {
         // A post from another site's page is refused. Only the host is compared: Caddy in front speaks HTTPS, the app plain HTTP.
@@ -264,18 +269,18 @@ export function createApp(deps: AppDeps) {
           return new Response(null, { status: 303, headers: { location: "/claude-login" } });
         }
 
-        const vote = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/vote$/);
+        const vote = pathname.match(/^\/papers\/(\d+)\/(items|deals)\/(\d+)\/vote$/);
         if (vote) {
-          const [paperId, position] = [Number(vote[1]), Number(vote[2])];
+          const [paperId, position] = [Number(vote[1]), Number(vote[3])];
           const paper = store.storedPaper(paperId);
           if (!isOwner) return notOwnersFeedback;
-          if (!paper || !store.storedItem(paperId, position)) return notFound;
+          if (!paper || !stored(vote[2]!, paperId, position)) return notFound;
           const form = await formOf(request);
           if (!form) return notAForm;
           const value = form.get("vote");
           if (value !== "up" && value !== "down") return new Response("vote must be up or down", { status: 400 });
-          store.record(value, paperId, position, user!);
-          return afterPost(request, `${pageOf(paper.date)}#item-${position + 1}`);
+          store.record(value, paperId, target(vote[2]!, position), user!);
+          return afterPost(request, `${pageOf(paper.date)}#${vote[2] === "items" ? "item" : "deal"}-${position + 1}`);
         }
 
         if (pathname === "/profile") {
@@ -314,13 +319,13 @@ export function createApp(deps: AppDeps) {
         return response;
       }
 
-      const open = pathname.match(/^\/papers\/(\d+)\/items\/(\d+)\/open$/);
+      const open = pathname.match(/^\/papers\/(\d+)\/(items|deals)\/(\d+)\/open$/);
       if (open) {
-        const [paperId, position] = [Number(open[1]), Number(open[2])];
-        const item = store.storedItem(paperId, position);
-        if (!item) return notFound;
-        if (isOwner) store.record("open", paperId, position, user!);
-        return new Response(null, { status: 302, headers: { location: item.url, "referrer-policy": "no-referrer" } });
+        const [paperId, position] = [Number(open[1]), Number(open[3])];
+        const linked = stored(open[2]!, paperId, position);
+        if (!linked) return notFound;
+        if (isOwner) store.record("open", paperId, target(open[2]!, position), user!);
+        return new Response(null, { status: 302, headers: { location: linked.url, "referrer-policy": "no-referrer" } });
       }
 
       if (pathname === "/") {
