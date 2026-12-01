@@ -4,6 +4,7 @@
 import type { Feeds, Place } from "./app";
 import { dateWithoutYear, dayOf, shortDate } from "./dates";
 import { daylight, type Daylight } from "./sun";
+import type { Pick } from "./football";
 
 /** A Feed line in short, for the paper's row of figures: a label, the figure, a line or two under it, and which way it went. */
 export type Brief = { label: string; figure: string; under: string[]; trend?: "up" | "down" };
@@ -26,9 +27,13 @@ export type RoadState = { level: 0 | 1 | 2; from: number | null; surface: string
 export type FeedLine = {
   text: string; credits: string[]; brief?: Brief;
   day?: WeatherDay; slots?: PriceSlot[]; figures?: MarketFigure[]; missing?: string[]; state?: RoadState;
+  /** The football widget's games: Fixtures from the Feed that Claude picked. */
+  picks?: Pick[];
 };
-/** The Feed lines; null is a Feed that failed. Papers made before the widgets have no `roads`. */
-export type FeedLines = { weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null; roads?: FeedLine | null };
+/** The Feed lines; null is a Feed that failed. Papers made before the widgets have no `roads`, and before football no `football`. */
+export type FeedLines = {
+  weather: FeedLine | null; spot: FeedLine | null; markets: FeedLine | null; roads?: FeedLine | null; football?: FeedLine | null;
+};
 
 /** A source that fails throws; the message says why. `credit` is how the paper credits it. */
 type Source<T> = { name: string; credit: string; read: () => Promise<T> };
